@@ -84,7 +84,7 @@ déjà livrée, seulement celles qu'on livre.
 |---|---|---|
 | 1 · Entrer | colle une palette (porte A) ou choisit une couleur (porte B), renomme, change le rôle, retire, ajoute | `ramps[].anchors`, `seed`, `kind` ; `pinDefault: false` en porte A |
 | 2 · Diagnostic | lit le diagnostic, ajoute sur place le neutre ou les couleurs système manquantes | `ramps` si ajout |
-| 3 · Générer | choisit un parti pris : tout régénérer (`fusilier`, le Fusilier adapté, le défaut ; `colorshades`, l'original, juste après ; de même `leonardo`, l'original, et `leonardoAdapted`), tout conserver (`anchored`), ou une autre méthode dans la comparaison | `coreMethod` / `tunedBase` |
+| 3 · Générer | choisit un parti pris : tout régénérer (`fusilier`, le Fusilier adapté, le défaut ; `colorshades`, l'original, juste après ; de même `leonardo`, l'original, et `leonardoAdapted`), tout conserver (`anchored`), ou une autre méthode dans la liste ; deux ou trois se comparent de près (couleurs cran par cran, écart ΔE entre elles, ce que chacune donne au système ; sélections toutes prêtes, dont chaque original face à son adaptation), comme `hueladder compare --methods` | `coreMethod` / `tunedBase` ; `compare` (la sélection, dans le lien de partage) |
 | 4 · Régler | règle teinte et éclat cran par cran, à contraste verrouillé | `ramps[].tuned`, `coreMethod: "tuned"` |
 | 5 · Mode sombre | lit comment le sombre est calculé, choisit le fond et le profil d'éclat | `darkMode` |
 | 6 · Vérifier | lit le contrat, teste des paires, voit l'aperçu | rien |

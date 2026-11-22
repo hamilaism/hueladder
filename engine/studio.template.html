@@ -307,17 +307,15 @@
   .gloss { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; font-size: 14px; }
   .gloss dt { font-weight: 600; } .gloss dd { margin: 0; color: var(--muted); }
   @media (max-width: 640px) { .gloss { grid-template-columns: 1fr; gap: 2px; } .gloss dd { margin-bottom: 8px; } }
-  /* comparaison des méthodes */
-  .cmp { display: grid; gap: 0; }
-  .cmp-row { display: grid; grid-template-columns: minmax(170px, 1.1fr) minmax(0, 2.4fr) repeat(3, 76px) 92px; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
-  .cmp-row.head { border-top: 0; padding-top: 0; font: 500 11px/1.25 var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-  .cmp-row[data-m] { cursor: pointer; }
-  .cmp-row[data-m]:hover { background: var(--sunk); }
-  .cmp-row.on { background: var(--sunk); border-radius: 8px; padding-inline: 8px; margin-inline: -8px; }
-  .cmp-row .n b { display: block; font-size: 14.5px; } .cmp-row .n span { font-size: 12.5px; color: var(--muted); }
-  .cmp-row .v { font: 600 15px/1 var(--mono); text-align: right; } .cmp-row .v.bad { color: var(--bad); } .cmp-row .v.ok { color: var(--ok); }
+  /* deux ou trois méthodes de près */
+  .dpick { display: flex; flex-wrap: wrap; gap: 6px; }
+  .dpick button { font-size: 12.5px; padding: 5px 10px; border-radius: 20px; }
+  .dpick button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .drow { display: grid; gap: 4px; margin-top: 10px; }
+  .dde { display: grid; gap: 2px; font: 500 11px/1.2 var(--mono); color: var(--muted); text-align: center; margin-top: 4px; }
+  .dde .hi { color: var(--ink); font-weight: 700; }
+  .difftbl td.b { font-weight: 700; } .difftbl td.bad { color: var(--bad); } .difftbl th { white-space: normal; }
   .reco { font: 600 10.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .06em; padding: 3px 7px; border-radius: 20px; background: var(--ok-soft); color: var(--ok); margin-left: 6px; }
-  @media (max-width: 900px) { .cmp-row { grid-template-columns: 1fr 1fr 1fr 1fr; } .cmp-row .n, .cmp-row .r { grid-column: 1 / -1; } .cmp-row.head { display: none; } }
   /* mode sombre expliqué */
   .how { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; counter-reset: how; }
   .how > div { border-top: 2px solid var(--ink); padding-top: 10px; font-size: 14px; }
@@ -397,7 +395,7 @@ const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(
 // Le libellé d'un swatch suit la règle affichée : blanc dès que le blanc tient AA, sinon la
 // couleur d'encre la plus contrastée. Ainsi « texte blanc lisible dès le 500 » se voit.
 const ink = hex => (contrast(hex, '#ffffff') >= 4.5 ? '#ffffff' : contrast(hex, '#000000') >= contrast(hex, '#ffffff') ? '#000000' : '#ffffff');
-const { originGap, darkScales, darkVerdict, compareMethods } = __lib.compare;
+const { originGap, darkScales, darkVerdict, compareMethods, methodDiff, diffPresets, defaultDiff } = __lib.compare;
 const { slug } = __lib.import;
 
 // ================================================================ langue
@@ -544,12 +542,14 @@ const I18N = {
     genKeep: c => c ? 'Garder tes couleurs exactes (Ancres) laisserait <b>' + c + ' franchissement' + (c > 1 ? 's' : '') + '</b> de seuil à cran égal.' : 'Garder tes couleurs exactes (Ancres) tiendrait aussi la règle : ta palette la respectait déjà.',
     ruleHeld: 'contrat tenu', contractN: (n, l) => n + ' contrôle' + (n > 1 ? 's' : '') + ' en échec : ' + l, crossN: n => '✗ ' + n + ' écart' + (n > 1 ? 's' : '') + ' à la règle',
     briefLegend: 'Pour chaque méthode : sa rampe de marque, ce qu\'elle donnera à l\'étape Vérifier pour le mode clair (« contrat tenu » : tous ses contrôles passent, dont la règle du nom, où un même écart de crans garantit le même contraste sur toutes les teintes ; sinon, ce qui casse), et de combien elle déplace tes couleurs (ΔE : sous 2, invisible ; sous 5, proche). Le mode sombre se juge à l\'étape 5. Un clic choisit la méthode.',
-    cmpSummary: 'toutes les méthodes sur un même nuancier, crans complets',
     recommended: 'recommandé', byDefault: 'par défaut', regenT: 'Tout régénérer', regenP: 'Chaque cran vise un contraste exact : la règle se lit dans les noms, sur toutes les teintes. Tes couleurs bougent un peu.',
     keepT: 'Tout conserver', keepP: 'Tes couleurs restent exactement où elles sont, les crans manquants sont interpolés entre elles. Zéro rupture, mais la règle ne tient que si l\'existant la tenait.',
     kViol: 'paires qui trahissent la règle', kCross: 'franchissements à cran égal', kDEmean: 'ΔE moyen avec tes couleurs', kDEseed: 'ΔE avec ta couleur',
-    cmpH: 'Comparer les méthodes', cmpLead: n => 'Les ' + n + ' méthodes de génération du moteur, sur le seul nuancier choisi ci-dessous (le contrat, lui, porte sur tout le système). Clique une ligne pour la choisir. « Hors règle » : les paires dont l\'écart de crans promet un seuil sans l\'atteindre. « Franchis. » : les seuils qui tombent à un cran différent selon la teinte ; à zéro, un usage qui passe sur une teinte passe sur toutes.',
-    cmpRamp: 'Nuancier montré', cmpHead: ['Méthode', 'Rampe', 'Hors règle', 'Franchis.', 'ΔE', ''], choose: 'Choisir', chosen: 'Choisie',
+    cmpRamp: 'Nuancier montré', choose: 'Choisir', chosen: 'Choisie',
+    diffH: 'Comparer deux ou trois méthodes de près', diffLead: 'Leurs couleurs cran par cran, l\'écart entre elles, et ce que chacune donne à tout ton système. Touche une méthode pour l\'ajouter ou la retirer, trois au plus.',
+    diffPresets: 'Toutes prêtes', diffOne: 'Ajoute une deuxième méthode pour voir où elles divergent.', diffDE: 'ΔE',
+    diffLegend: 'Sous chaque couleur, son contraste sur blanc. La ligne ΔE donne l\'écart entre les méthodes à chaque cran (ΔE2000) : sous 1, rien ne se voit ; à partir de 2, ça se voit d\'un coup d\'œil.',
+    diffSystem: 'Sur tout le système, en mode clair', diffGood: 'Bon si', diffBold: 'En gras, la meilleure valeur de chaque ligne parmi ces méthodes, sans autre verdict.',
     tunedWarn: n => 'Tu as réglé ' + plural(n, 'nuancier', 'nuanciers') + ' à la main sur cette base. Changer de méthode efface ces réglages.',
     confirmMethod: 'Changer de méthode efface les réglages faits à la main. Continuer ?',
     report: 'Ouvrir le rapport complet', reportHint: 'graphiques, matrices et testeur de paires',
@@ -797,12 +797,14 @@ const I18N = {
     genKeep: c => c ? 'Keeping your exact colours (Anchors) would leave <b>' + c + ' threshold crossing' + (c > 1 ? 's' : '') + '</b> at equal step.' : 'Keeping your exact colours (Anchors) would also hold the rule: your palette already respected it.',
     ruleHeld: 'contract held', contractN: (n, l) => n + ' failing check' + (n > 1 ? 's' : '') + ': ' + l, crossN: n => '✗ ' + n + ' break' + (n > 1 ? 's' : '') + ' of the rule',
     briefLegend: 'For each method: its brand ramp, what it will give at the Verify step for light mode (“contract held”: all its checks pass, including the naming rule, where the same step gap guarantees the same contrast on every hue; otherwise, what breaks), and how far it moves your colours (ΔE: under 2, invisible; under 5, close). Dark mode is judged in step 5. A click chooses the method.',
-    cmpSummary: 'every method on one ramp, all steps',
     recommended: 'recommended', byDefault: 'default', regenT: 'Regenerate everything', regenP: 'Each step targets an exact contrast: the rule reads in the names, across every hue. Your colours move a little.',
     keepT: 'Keep everything', keepP: 'Your colours stay exactly where they are; missing steps are interpolated between them. Zero disruption, but the rule only holds if the existing palette held it.',
     kViol: 'pairs that break the rule', kCross: 'same-step crossings', kDEmean: 'mean ΔE with your colours', kDEseed: 'ΔE with your colour',
-    cmpH: 'Compare the methods', cmpLead: n => 'The engine\'s ' + n + ' generation methods, on the single ramp chosen below (the contract covers the whole system). Click a row to choose it. “Off rule”: the pairs whose step gap promises a threshold without reaching it. “Crossings”: the thresholds that land on a different step depending on the hue; at zero, a usage that passes on one hue passes on all of them.',
-    cmpRamp: 'Ramp shown', cmpHead: ['Method', 'Ramp', 'Off rule', 'Crossings', 'ΔE', ''], choose: 'Choose', chosen: 'Chosen',
+    cmpRamp: 'Ramp shown', choose: 'Choose', chosen: 'Chosen',
+    diffH: 'Compare two or three methods closely', diffLead: 'Their colours step by step, the gap between them, and what each one gives your whole system. Tap a method to add or remove it, three at most.',
+    diffPresets: 'Ready-made', diffOne: 'Add a second method to see where they diverge.', diffDE: 'ΔE',
+    diffLegend: 'Under each colour, its contrast on white. The ΔE line gives the gap between the methods at each step (ΔE2000): under 1, nothing shows; from 2, it shows at a glance.',
+    diffSystem: 'On the whole system, in light mode', diffGood: 'Good if', diffBold: 'In bold, the best value of each line among these methods, with no other verdict.',
     tunedWarn: n => 'You tuned ' + plural(n, 'ramp', 'ramps') + ' by hand on this base. Changing method erases that tuning.',
     confirmMethod: 'Changing method erases hand tuning. Continue?',
     report: 'Open the full report', reportHint: 'charts, matrices and pair tester',
@@ -1074,7 +1076,7 @@ function addSystem() { state.ramps.push(...suggestSystem(state.ramps, lang)); }
 
 // ================================================================ rendu commun
 
-let ui = { cransOpen: false, tab: 'dtcgL', pairFg: null, pairBg: null, cmpRamp: null, darkRamp: null };
+let ui = { cransOpen: false, tab: 'dtcgL', pairFg: null, pairBg: null, diffRamp: null, darkRamp: null };
 
 function rampRow(scale, steps, { slim = false, mid = false, marks = null, labels = null } = {}) {
   const cols = 'grid-template-columns:repeat(' + steps.length + ',minmax(0,1fr))';
@@ -1283,6 +1285,8 @@ VIEWS.enter = () => {
     $('read').onclick = () => readText($('paste').value);
     $('file').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(readText); };
     const live = () => {
+      // programmé pour l'image suivante : l'écran a pu changer entre-temps
+      if (!$('pickhex') || !$('live')) return;
       const hex = normHex($('pickhex').value)?.hex;
       if (!hex) return;
       const spec = applyNaming({ id: 'live', brand: 'live', naming: state.naming, stepList: state.stepList, ramps: [{ name: 'brand', label: 'b', kind: 'brand', anchors: { default: hex } }] });
@@ -1604,21 +1608,6 @@ VIEWS.generate = () => {
     </button>`;
   }).join('');
 
-  // ---- 3. le détail, replié : toutes les méthodes sur un même nuancier
-  if (!ui.cmpRamp || !data.ramps.some(r => r.name === ui.cmpRamp)) ui.cmpRamp = brandRamp;
-  const H = t('cmpHead');
-  const rows = methods.map(m => {
-    const M = data.metrics[m];
-    return `<div class="cmp-row${m === state.method ? ' on' : ''}" data-m="${m}">
-      <div class="n"><b>${esc(methodLabel(m))}</b></div>
-      <div class="r">${rampRow(scaleOf(data, ui.cmpRamp, 'light', m), steps, { slim: true })}</div>
-      <div class="v ${M.violationCount ? 'bad' : 'ok'}">${M.violationCount}</div>
-      <div class="v ${cross(m) ? 'bad' : 'ok'}">${cross(m)}</div>
-      <div class="v">${num(deOf(m))}</div>
-      <div><button data-pick="${m}" ${m === state.method ? 'disabled' : ''}>${m === state.method ? t('chosen') : t('choose')}</button></div>
-    </div>`;
-  }).join('');
-
   // ---- 2. le résultat de la décision : tout le système avec la méthode choisie
   const keepBox = r => (audit && !r.derived ? '<label class="row" style="gap:4px;font-size:12.5px"><input type="checkbox" data-keep="' + esc(r.name) + '"' + (stateRamp(r.name) && stateRamp(r.name).method === 'anchored' ? ' checked' : '') + '>' + t('keepRamp') + '</label>' : '');
   const system = data.ramps.map(r => '<div style="display:grid;gap:4px"><div class="ramp-lab"><b>' + esc(r.label) + '</b><span>' + t('kinds')[r.kind] + '</span>' + keepBox(r) + '</div>'
@@ -1630,6 +1619,7 @@ VIEWS.generate = () => {
       <div class="row"><p class="muted" style="font-size:13px;flex:1;min-width:260px">${t('briefLegend')}</p><button id="report">${t('report')}</button></div>
       <div class="briefs">${brief}</div>
     </div>
+    ${diffPanel(data, steps, methods, { choose: true })}
     ${nTuned ? '<p class="muted" style="font-size:13.5px">' + t('tunedWarn', nTuned) + '</p>' : ''}
     <div class="panel">
       <div class="ramp-lab"><h3>${t('sysWith')} ${esc(methodLabel(state.method))}</h3><span>${t('wbLegend')}</span></div>
@@ -1639,22 +1629,59 @@ VIEWS.generate = () => {
       <p class="muted" style="font-size:13.5px">${t('vividText')}</p>
     </div>
     ${ui.boardOpen ? variantBoard(steps) : '<details class="panel" id="board"><summary><b>' + t('boardT') + '</b> <span class="muted">' + t('boardHint') + '</span></summary></details>'}
-    <details class="panel" id="cmpdetails"${ui.cmpOpen ? ' open' : ''}>
-      <summary><b>${t('cmpH')}</b> <span class="muted" style="font-size:14px">— ${t('cmpSummary')}</span></summary>
-      <div class="row"><span class="label">${t('cmpRamp')}</span><select id="cmpramp">${data.ramps.map(r => '<option value="' + esc(r.name) + '"' + (r.name === ui.cmpRamp ? ' selected' : '') + '>' + esc(r.label) + '</option>').join('')}</select></div>
-      <div class="cmp"><div class="cmp-row head"><div>${H[0]}</div><div>${H[1]}</div><div style="text-align:right">${H[2]}</div><div style="text-align:right">${H[3]}</div><div style="text-align:right">${H[4]}</div><div></div></div>${rows}</div>
-    </details>
     ${nextBtn()}`;
   const pick = m => {
     if (m === state.method) return;
     if (nTuned && !confirm(t('confirmMethod'))) return render();
     state.method = m; clearTuning(); save(); render();
   };
-  document.querySelectorAll('.brief, .cmp-row[data-m]').forEach(el => { el.onclick = () => pick(el.dataset.m); });
-  $('cmpdetails').ontoggle = e => { ui.cmpOpen = e.target.open; };
-  $('cmpramp').onchange = e => { ui.cmpRamp = e.target.value; render(); };
+  document.querySelectorAll('.brief, [data-pick]').forEach(el => { el.onclick = () => pick(el.dataset.m || el.dataset.pick); });
+  wireDiff();
   $('report').onclick = () => openReport(data);
 };
+
+/**
+ * Deux ou trois méthodes de près : la sélection vit dans l'état (elle part dans le lien de
+ * partage), les chiffres viennent du moteur (methodDiff, le même que `hueladder compare --methods`).
+ */
+function diffPanel(data, steps, pool, { choose = false } = {}) {
+  const valid = (state.compare || []).filter(m => pool.includes(m));
+  const sel = valid.length ? valid : defaultDiff(data, pool.includes(state.method) ? state.method : 'fusilier').filter(m => pool.includes(m));
+  const brand = (data.ramps.find(r => r.kind === 'brand') || data.ramps[0]).name;
+  if (!ui.diffRamp || !data.ramps.some(r => r.name === ui.diffRamp)) ui.diffRamp = brand;
+  const D = methodDiff(data, sel, { ramp: ui.diffRamp, lang });
+  const lab = m => (data.methods[m] && data.methods[m].short) || methodLabel(m);
+  const cols = 'grid-template-columns:repeat(' + steps.length + ',minmax(0,1fr))';
+  const at = s => D.steps.find(x => x.step === s);
+  const presets = diffPresets(data, lang).filter(p => p.methods.every(m => pool.includes(m)));
+  const rows = D.methods.map(m => '<div class="drow"><div class="ramp-lab"><b>' + esc(methodLabel(m)) + '</b></div>'
+    + rampRow(scaleOf(data, D.ramp, 'light', m), steps, { marks: (s, hex) => num(contrast(hex, '#ffffff'), 2) }) + '</div>').join('');
+  const dE = D.methods.length > 1 ? '<div class="dde" style="' + cols + '">' + steps.map(s => { const x = at(s); return x && x.dE !== null ? '<span class="' + (x.dE >= 2 ? 'hi' : '') + '">' + (x.dE < 1 ? '=' : num(x.dE)) + '</span>' : '<span></span>'; }).join('') + '</div>'
+    + '<p style="margin-top:10px">' + esc(D.summary) + '</p>' : '<p class="muted">' + t('diffOne') + '</p>';
+  const th = D.methods.map(m => '<th>' + esc(lab(m)) + '</th>').join('');
+  const tbl = '<h3>' + t('diffSystem') + '</h3><div class="scroll"><table class="tbl difftbl" id="difftbl"><thead><tr><th></th>' + th + '<th>' + t('diffGood') + '</th></tr></thead><tbody>'
+    + D.figures.map(f => '<tr><td>' + esc(f.label) + '</td>' + D.methods.map(m => '<td class="' + (f.best.includes(m) ? 'b' : '') + (f.key === 'contract' && f.values[m] ? ' bad' : '') + '"'
+      + (f.key === 'contract' && f.values[m] ? ' title="' + esc(D.fails[m].join('\n')) + '"' : '') + '>' + esc(f.text[m]) + '</td>').join('') + '<td class="muted">' + esc(f.good) + '</td></tr>').join('')
+    + (choose ? '<tr><td></td>' + D.methods.map(m => '<td><button data-pick="' + m + '"' + (m === state.method ? ' disabled' : '') + '>' + (m === state.method ? t('chosen') : t('choose')) + '</button></td>').join('') + '<td></td></tr>' : '')
+    + '</tbody></table></div><p class="muted" style="font-size:13px">' + t('diffBold') + '</p>';
+  return '<div class="panel" id="diff"><div class="ramp-lab"><h3>' + t('diffH') + '</h3></div><p class="muted" style="font-size:13.5px">' + t('diffLead') + '</p>'
+    + (presets.length ? '<div class="row"><span class="label">' + t('diffPresets') + '</span>' + presets.map(p => '<button class="ghost" data-preset="' + p.methods.join(',') + '">' + esc(p.label) + '</button>').join('') + '</div>' : '')
+    + '<div class="dpick" id="diffpick" data-sel="' + D.methods.join(',') + '">' + pool.map(m => '<button data-dm="' + m + '" aria-pressed="' + D.methods.includes(m) + '">' + esc(lab(m)) + '</button>').join('') + '</div>'
+    + '<div class="row"><span class="label">' + t('cmpRamp') + '</span><select id="difframp">' + data.ramps.map(r => '<option value="' + esc(r.name) + '"' + (r.name === D.ramp ? ' selected' : '') + '>' + esc(r.label) + '</option>').join('') + '</select></div>'
+    + stepHead(steps) + rows + dE + '<p class="muted" style="font-size:13px">' + t('diffLegend') + '</p>' + tbl + '</div>';
+}
+function wireDiff() {
+  const cur = () => ($('diffpick') ? $('diffpick').dataset.sel.split(',').filter(Boolean) : []);
+  document.querySelectorAll('#diffpick [data-dm]').forEach(b => { b.onclick = () => {
+    const m = b.dataset.dm, now = cur();
+    // une méthode de plus au-delà de trois remplace la plus ancienne
+    state.compare = now.includes(m) ? now.filter(x => x !== m) : [...now, m].slice(-3);
+    if (!state.compare.length) state.compare = [m];
+    save(); render();
+  }; });
+  document.querySelectorAll('#diff [data-preset]').forEach(b => { b.onclick = () => { state.compare = b.dataset.preset.split(','); save(); render(); }; });
+  if ($('difframp')) $('difframp').onchange = e => { ui.diffRamp = e.target.value; render(); };
+}
 
 function clearTuning() {
   state.tuned = {};
@@ -2367,6 +2394,7 @@ VIEWS.understand = () => {
     + '<div class="panel"><span class="label">' + t('cardsT') + '</span><p class="muted">' + t('cardsLead') + '</p><div class="mcards" id="cards">' + cards + '</div></div>' + side
     + graphs + usagePanel
     + '<div class="panel"><span class="label">' + t('costT') + '</span><p class="muted">' + t('costLead') + '</p>' + table + '<details class="more"><summary>' + t('glossT') + '</summary>' + dl(cols.map(c => [c[1], c[3]])) + '</details></div>'
+    + diffPanel(data, data.meta.steps.filter((x, i) => data.meta.isCore[i]), used.map(r => r.method).filter(m => m !== 'existing'))
     + '<div class="panel"><span class="label">' + t('guideT') + '</span><p class="muted">' + t('guideLead') + '</p>' + guide + '</div>'
     + '<div class="panel" id="pitch"><span class="label">' + t('pitchT') + '</span><p class="muted">' + t('pitchLead') + '</p><ol class="lessons">' + E.DECK[k].map(x => '<li>' + esc(x) + '</li>').join('') + '</ol><h3>' + t('sameT') + '</h3><ul>' + E.SAME[k].map(x => '<li>' + esc(x) + '</li>').join('') + '</ul><div class="row"><button id="undmd">' + t('pitchDl') + '</button><button id="undreport">' + t('fullReport') + '</button></div></div>'
     + trust + other
@@ -2382,7 +2410,7 @@ VIEWS.understand = () => {
     document.querySelectorAll('#usagetbl tr.on').forEach(x => x.classList.remove('on')); tr.classList.add('on');
     $('pairctl').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }; });
-  bindPair(); pairRes();
+  bindPair(); pairRes(); wireDiff();
   $('undreport').onclick = () => openReport(ui.understand);
   $('undmd').onclick = () => download((mine ? slug(state.brand) : 'hueladder') + '-comprendre.md', E.explainMarkdown(data, { lang, label: m => uLab(data, m) }), 'text/markdown');
 };

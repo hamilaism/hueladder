@@ -288,6 +288,9 @@ step('3 ter · hueladder.mjs — les gestes du studio, pour un agent');
     } else ko('import', 'aucun cran mal nommé trouvé sur une palette aux noms faux');
     const cmp = JSON.parse(hueladder('compare', 'acme.json', '--json'));
     cmp[0].method === 'fusilier' ? ok('compare : Fusilier d\'abord (le défaut), ' + cmp.filter(r => r.holds).length + ' méthode(s) tiennent le contrat') : ko('compare', cmp[0].method);
+    const df = JSON.parse(hueladder('compare', 'acme.json', '--methods', 'leonardo,leonardoAdapted,apca,oklch', '--json'));
+    df.methods.join(',') === 'leonardo,leonardoAdapted,apca' && df.figures.length === 8 && df.steps.every(s => s.cells.length === 3) && typeof df.summary === 'string'
+      ? ok('compare --methods : trois méthodes au plus, cran par cran, avec où elles divergent et ce que chacune donne au système') : ko('compare --methods', JSON.stringify(df.methods));
     const dk = JSON.parse(hueladder('compare', 'acme.json', '--dark', '--bg', '#121212', '--json'));
     const by = Object.fromEntries(dk.map(r => [r.method, r]));
     by['mirror-wcag'].wcag.rule === 0 && by['mirror-bridge'].wcag.rule === 0 && by['mirror-bridge'].apca.worst > by['mirror-wcag'].apca.worst

@@ -120,6 +120,7 @@ the spec, some rewrite it, all of them accept `--json`.
 node engine/hueladder.mjs audit tokens.json                            # what your palette is worth
 node engine/hueladder.mjs new "#2f5bd3" --brand Acme --out acme.json
 node engine/hueladder.mjs compare acme.json                            # the methods, on your colors
+node engine/hueladder.mjs compare acme.json --methods fusilier,leonardo,apca  # two or three, closely
 node engine/hueladder.mjs check acme.json                              # the system contract
 node engine/hueladder.mjs export acme.json --format package --out dist # the delivery package
 node engine/hueladder.mjs explain                                      # the science, as Markdown

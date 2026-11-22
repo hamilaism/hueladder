@@ -12,7 +12,7 @@ import { applyNaming, NAMINGS } from './lib/naming.mjs';
 import { parseInput, groupItems, normHex, slug } from './lib/import.mjs';
 import { suggestSystem, suggestNeutral } from './lib/suggest.mjs';
 import { diagnose, applyAction, describe, proposeGrouping } from './lib/diagnose.mjs';
-import { compareMethods, compareDark } from './lib/compare.mjs';
+import { compareMethods, compareDark, methodDiff } from './lib/compare.mjs';
 import { contractChecks } from './lib/contract.mjs';
 import { tokenTrees, usageGuide, guideData, migrationTable, cssVariables, tailwindConfig, tailwindTheme } from './lib/outputs.mjs';
 import { packageFiles } from './lib/package.mjs';
@@ -54,6 +54,8 @@ Trois entrées : créer un système, auditer l'existant, comprendre les méthode
   group <spec> [--write]                le regroupement proposé d'un coup : familles en doublon
                                         fusionnées, couleurs hors famille déplacées
   compare <spec> [--dark] [--bg #hex]   les méthodes, et ce que chacune donnera au contrat
+          [--methods a,b,c] [--ramp n]  deux ou trois méthodes de près : couleurs cran par cran,
+                                        écart ΔE entre elles, ce que chacune donne au système
   check <spec>                          le contrat du système (code de sortie 1 si rouge)
   export <spec> --format <f>            css | tailwind | tailwind4 | dtcg | dtcg-dark | guide
                                         | palette | migration | package (dossier, --out)
@@ -95,6 +97,8 @@ Three ways in: create a system, audit what exists, understand the methods.
   group <spec> [--write]                the proposed regrouping in one go: duplicate families
                                         merged, off-family colors moved
   compare <spec> [--dark] [--bg #hex]   the methods, and what each one will give the contract
+          [--methods a,b,c] [--ramp n]  two or three methods closely: colours step by step, the
+                                        ΔE gap between them, what each one gives the system
   check <spec>                          the system contract (exit code 1 if red)
   export <spec> --format <f>            css | tailwind | tailwind4 | dtcg | dtcg-dark | guide
                                         | palette | migration | package (folder, --out)
@@ -293,10 +297,24 @@ const commands = {
       }
       return;
     }
+    if (typeof flag('methods') === 'string') {
+      const D = methodDiff(data, flag('methods').split(','), { ramp: typeof flag('ramp') === 'string' ? flag('ramp') : undefined, lang });
+      if (D.methods.length < 2) die(L('--methods : deux ou trois méthodes connues, séparées par des virgules', '--methods: two or three known methods, comma-separated'));
+      if (asJson) return emit(JSON.stringify(D, null, 2));
+      const w = 22, cell = c => (c.hex ? `${c.hex} ${c.onWhite.toFixed(2).padStart(5)}` : '—').padEnd(w);
+      console.log(`${L('cran', 'step').padEnd(6)}${D.methods.map(m => m.padEnd(w)).join('')}ΔE`);
+      for (const s of D.steps.filter(x => x.core)) console.log(`${String(s.step).padEnd(6)}${s.cells.map(cell).join('')}${s.dE === null ? '' : s.dE.toFixed(1)}`);
+      console.log(L('(hex et contraste sur blanc ; ΔE2000 entre les méthodes : sous 1 rien ne se voit, dès 2 ça se voit d\'un coup d\'œil)', '(hex and contrast on white; ΔE2000 between the methods: under 1 nothing shows, from 2 it shows at a glance)'));
+      console.log('\n' + D.summary + '\n');
+      const lw = Math.max(...D.figures.map(f => f.label.length)) + 2;
+      console.log(`${''.padEnd(lw)}${D.methods.map(m => m.padEnd(w)).join('')}${L('bon si', 'good if')}`);
+      for (const f of D.figures) console.log(`${f.label.padEnd(lw)}${D.methods.map(m => ((f.best.includes(m) ? '* ' : '  ') + f.text[m]).padEnd(w)).join('')}${f.good}`);
+      return console.log(L('* : la meilleure valeur de la ligne parmi ces méthodes.', '* : the best value of the line among these methods.'));
+    }
     const rows = compareMethods(data, { lang });
     if (asJson) return emit(JSON.stringify(rows.map(({ fails, ...r }) => ({ ...r, fails: fails.map(f => f.label + ' — ' + f.detail) })), null, 2));
     const en = lang === 'en';
-    for (const r of rows) console.log(`${r.method.padEnd(14)} ${r.holds ? (en ? '✓ contract held  ' : '✓ contrat tenu   ') : `✗ ${String(r.fails.length).padStart(2)} ${en ? 'check(s)    ' : 'contrôle(s)  '}`} ΔE ${r.deltaE.toFixed(1).padStart(5)}   ${en ? 'crossings' : 'croisements'} ${r.crossings}`);
+    for (const r of rows) console.log(`${r.method.padEnd(16)} ${r.holds ? (en ? '✓ contract held  ' : '✓ contrat tenu   ') : `✗ ${String(r.fails.length).padStart(2)} ${en ? 'check(s)    ' : 'contrôle(s)  '}`} ΔE ${r.deltaE.toFixed(1).padStart(5)}   ${en ? 'crossings' : 'croisements'} ${r.crossings}`);
   },
 
   check() {

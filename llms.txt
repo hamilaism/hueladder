@@ -25,7 +25,7 @@ from the chosen number of steps, never from the method.
 - verify <tokens.json> [--dark <file>] [--rule N]: check delivered token files
 - pairs <tokens.json>: pairs by state (hover, focus, pressed…) in semantic tokens
 - figma <scan.json>: audit a Figma file scanned with engine/figma-scan.js
-- new, import, suggest [--ladder], diagnose, fix, group, compare [--dark], check, export, build
+- new, import, suggest [--ladder], diagnose, fix, group, compare [--dark] [--methods a,b,c] [--ramp name], check, export, build
 - perceptual [spec]: a standalone perceptual test page
 
 ## Docs

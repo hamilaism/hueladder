@@ -8,6 +8,7 @@ import { apcaLc } from './apca.mjs';
 import { deriveDark, DARK_METHODS } from './dark.mjs';
 import { contrastBudget, profileOnLadder, BELL_CHROMA } from './tune.mjs';
 import { contractChecks } from './contract.mjs';
+import { methodRow } from './explain.mjs';
 
 const scaleOf = (data, ramp, m) => {
   const r = data.ramps.find(x => x.name === ramp);
@@ -41,6 +42,95 @@ export function compareMethods(data, { lang = 'en' } = {}) {
   });
   return rows.sort((a, b) => (b.method === 'fusilier') - (a.method === 'fusilier') || b.holds - a.holds
     || (a.holds ? a.deltaE - b.deltaE : a.crossings - b.crossings || a.deltaE - b.deltaE));
+}
+
+/** Les paires où l'original et l'adapté vivent côte à côte : la comparaison qui s'impose d'elle-même. */
+const COUNTERPART = { fusilier: 'colorshades', colorshades: 'fusilier', leonardo: 'leonardoAdapted', leonardoAdapted: 'leonardo' };
+
+/**
+ * Les sélections toutes prêtes : un original face à son adaptation, ou une famille entière.
+ * Aucune n'oppose le défaut de Hueladder à des méthodes choisies pour perdre.
+ */
+export function diffPresets(data, lang = 'en') {
+  const T = (fr, en) => (lang === 'fr' ? fr : en);
+  return [
+    { key: 'fusilier', label: T('Fusilier : original et adapté', 'Fusilier: original and adapted'), methods: ['colorshades', 'fusilier'] },
+    { key: 'leonardo', label: T('Leonardo : original et adapté', 'Leonardo: original and adapted'), methods: ['leonardo', 'leonardoAdapted'] },
+    { key: 'contrast', label: T('Contraste visé : Fusilier, Leonardo, APCA', 'Target contrast: Fusilier, Leonardo, APCA'), methods: ['fusilier', 'leonardo', 'apca'] },
+    { key: 'lightness', label: T('Clarté perçue : OKLCH, HCT, Lab', 'Perceived lightness: OKLCH, HCT, Lab'), methods: ['oklch', 'hct', 'easing'] },
+  ].map(p => ({ ...p, methods: p.methods.filter(m => data.metrics[m]) })).filter(p => p.methods.length > 1);
+}
+
+/** La sélection par défaut : la méthode choisie et son pendant (original ou adapté), sinon Fusilier. */
+export function defaultDiff(data, method) {
+  const other = COUNTERPART[method] || (method === 'fusilier' ? 'colorshades' : 'fusilier');
+  return [method, other].filter((m, i, a) => data.metrics[m] && a.indexOf(m) === i);
+}
+
+/**
+ * Deux ou trois méthodes face à face, pour choisir sans le faire à l'aveugle : leurs couleurs
+ * cran par cran sur un nuancier, avec leur contraste, l'écart ΔE2000 entre elles à chaque cran,
+ * une phrase qui dit où elles divergent, puis ce que chacune donne au système entier, la
+ * meilleure valeur de chaque ligne repérée parmi elles. Partagé par l'étape Générer et
+ * `hueladder compare --methods`.
+ */
+export function methodDiff(data, methods, { ramp, lang = 'en' } = {}) {
+  const T = (fr, en) => (lang === 'fr' ? fr : en);
+  const n = (x, d = 1) => { const s = (Math.round(x * 10 ** d) / 10 ** d).toString(); return lang === 'fr' ? s.replace('.', ',') : s; };
+  const ms = [...new Set(methods)].filter(m => data.metrics[m] && !['existing', 'tuned'].includes(m)).slice(0, 3);
+  const r = data.ramps.find(x => x.name === ramp) || data.ramps.find(x => x.kind === 'brand') || data.ramps[0];
+  const steps = data.meta.steps.map((step, i) => {
+    const cells = ms.map(m => { const hex = r.colors[m]?.[i] || null; return { method: m, hex, onWhite: hex && contrast(hex, '#ffffff'), onBlack: hex && contrast(hex, '#000000') }; });
+    const hs = cells.map(c => c.hex).filter(Boolean);
+    let dE = null;
+    for (let a = 0; a < hs.length; a++) for (let b = a + 1; b < hs.length; b++) dE = Math.max(dE ?? 0, deltaE2000Hex(hs[a], hs[b]));
+    return { step, core: !!data.meta.isCore[i], cells, dE };
+  });
+
+  // où elles divergent : ΔE2000 sous 1, rien ne se voit ; à partir de 2, ça se voit d'un coup d'œil
+  const measured = steps.filter(s => s.core && s.dE !== null);
+  let summary = null;
+  if (ms.length > 1 && measured.length) {
+    const same = measured.filter(s => s.dE < 1).length, worst = measured.reduce((a, b) => (b.dE > a.dE ? b : a));
+    const visible = measured.filter(s => s.dE >= 2).map(s => s.step);
+    summary = same === measured.length
+      ? T(`Les mêmes couleurs à tous les crans (ΔE sous 1) sur ${r.label || r.name}.`, `The same colours at every step (ΔE under 1) on ${r.label || r.name}.`)
+      : (same === 0
+        ? T(`Sur ${r.label || r.name}, aucun cran n'a la même couleur (ΔE sous 1) ; le plus grand écart est au ${worst.step} (ΔE ${n(worst.dE)}).`,
+          `On ${r.label || r.name}, no step has the same colour (ΔE under 1); the largest gap is at ${worst.step} (ΔE ${n(worst.dE)}).`)
+        : T(`Sur ${r.label || r.name}, mêmes couleurs (ΔE sous 1) à ${same} cran${same > 1 ? 's' : ''} sur ${measured.length} ; le plus grand écart est au ${worst.step} (ΔE ${n(worst.dE)}).`,
+          `On ${r.label || r.name}, the same colours (ΔE under 1) at ${same} of ${measured.length} steps; the largest gap is at ${worst.step} (ΔE ${n(worst.dE)}).`))
+        + (visible.length ? ' ' + T(`Différence visible d'un coup d'œil (ΔE 2 ou plus) : ${visible.join(', ')}.`, `Visible at a glance (ΔE 2 or more): ${visible.join(', ')}.`) : '');
+  }
+
+  // ce que chacune donne au système entier, en mode clair
+  const fails = Object.fromEntries(ms.map(m => [m, contractChecks({ ...data, meta: { ...data.meta, coreMethod: m } }, '', { lang }).filter(c => !c.pass && c.area !== 'dark')]));
+  const row = m => methodRow(data, m), M = m => data.metrics[m];
+  const fig = (key, label, good, dir, val, text) => {
+    const values = Object.fromEntries(ms.map(m => [m, val(m)]));
+    const ok = ms.filter(m => values[m] !== null && values[m] !== undefined && Number.isFinite(values[m]));
+    const b = ok.length ? (dir < 0 ? Math.min : Math.max)(...ok.map(m => values[m])) : null;
+    const texts = Object.fromEntries(ms.map(m => [m, values[m] === null || values[m] === undefined ? '—' : text(values[m], m)]));
+    // la meilleure, et toute valeur qui s'affiche pareil : deux chiffres identiques à l'écran ne se départagent pas
+    const top = ms.length > 1 && b !== null ? ok.filter(m => Math.abs(values[m] - b) <= Math.max(1e-9, Math.abs(b) * 0.005)) : [];
+    return { key, label, good, values, text: texts, best: ok.filter(m => top.includes(m) || top.some(x => texts[x] === texts[m])) };
+  };
+  const pct = v => Math.round(v * 100) + (lang === 'fr' ? ' %' : '%');
+  const f2 = x => (lang === 'fr' ? x.toFixed(2).replace('.', ',') : x.toFixed(2));
+  const figures = [
+    fig('contract', T('Contrat du mode clair', 'Light-mode contract'), T('tenu', 'held'), -1, m => fails[m].length,
+      v => (v ? '✗ ' + T(`${v} contrôle${v > 1 ? 's' : ''}`, `${v} check${v > 1 ? 's' : ''}`) : '✓ ' + T('tenu', 'held'))),
+    fig('moved', T('Écart à tes couleurs (ΔE moyen)', 'Gap to your colours (mean ΔE)'), T('faible', 'low'), -1, m => originGap(data, m), v => n(v)),
+    fig('crossings', T('Verdicts qui changent à cran égal', 'Verdicts that change at equal step'), '0', -1, m => M(m).interchangeability?.light?.crossingPairs ?? null, v => String(v)),
+    fig('intervals', T('Contraste entre crans voisins', 'Contrast between neighbouring steps'), T('régulier (min ≈ max)', 'even (min ≈ max)'), -1,
+      m => (row(m).intervalMin && row(m).intervalMax ? row(m).intervalMax.ratio / row(m).intervalMin.ratio : null), (v, m) => `${f2(row(m).intervalMin.ratio)}–${f2(row(m).intervalMax.ratio)}`),
+    fig('aa', T('Paires à 4,5:1', 'Pairs at 4.5:1'), T('plus', 'more'), 1, m => M(m).pairsAA ?? null, v => String(v)),
+    fig('aaa', T('Paires à 7:1', 'Pairs at 7:1'), T('plus', 'more'), 1, m => M(m).pairsAAA ?? null, v => String(v)),
+    fig('kept', T('Éclat gardé', 'Chroma kept'), T('élevé', 'high'), 1, m => M(m).gamut?.meanKept ?? null, pct),
+    fig('hue', T('Dérive de teinte, au pire', 'Hue drift, at worst'), T('faible', 'low'), -1, m => M(m).hueDrift?.light?.maxDrift ?? null, v => n(v) + '°'),
+  ];
+  return { methods: ms, labels: Object.fromEntries(ms.map(m => [m, data.methods[m].label])), ramp: r.name, rampLabel: r.label || r.name, steps, summary, figures,
+    fails: Object.fromEntries(ms.map(m => [m, fails[m].map(c => c.label + ' — ' + c.detail)])) };
 }
 
 /**

@@ -119,7 +119,13 @@ OKLCH too. The original, `colorshades` (color-shades reproduced to the hex), sit
 it, to compare. Leonardo comes the same way: `leonardo` is Adobe's library, to the hex;
 `leonardoAdapted` is the same search and ratios, but colors that fall outside sRGB lose chroma at
 the same hue, where the library clips RGB channels and turns the hue of dark yellows, oranges and
-reds. Name which one you show. Choose on these numbers and on the criterion that matters to the team
+reds. Name which one you show. When the team hesitates between two or three, compare them closely:
+`$C compare <id>.json --methods fusilier,leonardo,apca [--ramp <name>]` gives their colors step by
+step on one ramp (hex, contrast on white), the ΔE2000 gap between them at each step (under 1
+nothing shows, from 2 it shows at a glance), one sentence on where they diverge, and what each one
+gives the whole system, the best value of each line marked among them. The studio shows the same
+panel in Generate and Understand, with ready-made pairs (each Fusilier and each Leonardo, original
+against adapted). Choose on these numbers and on the criterion that matters to the team
 (`$C explain` compares them criterion by criterion). Write `coreMethod`. Reading the results:
 `references/reading-results.md`, `references/methods.md`.
 

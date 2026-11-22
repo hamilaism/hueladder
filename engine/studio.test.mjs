@@ -228,8 +228,8 @@ try {
   await click('#next');
   m = await main();
   ok(/par défaut/i.test(m) && !/recommand/i.test(m), 'générer : Fusilier marqué « par défaut », rien n\'est « recommandé »');
-  const order = await js('return [...document.querySelectorAll("main > .panel, main > details")].map(p => p.querySelector(".briefs") ? "resume" : p.tagName === "DETAILS" ? "detail" : p.querySelector(".ramp") ? "systeme" : "?").join(",")');
-  ok(order.startsWith('resume,systeme,detail'), 'générer : le résumé comparatif vient avant le système, le détail après', order);
+  const order = await js('return [...document.querySelectorAll("main > .panel, main > details")].map(p => p.querySelector(".briefs") ? "resume" : p.id === "diff" ? "pres" : p.tagName === "DETAILS" ? "detail" : p.querySelector(".ramp") ? "systeme" : "?").join(",")');
+  ok(order.startsWith('resume,pres,systeme,detail'), 'générer : le résumé, la comparaison de près, puis le système', order);
   ok(/méthodes? sur 12/.test(m) && /contrat du mode clair/.test(m), 'générer : un verdict chiffré ouvre l\'étape');
   ok(/contrat tenu/.test(await text('.brief[data-m="fusilier"]')), 'générer : Fusilier annoncé « contrat tenu » dès le choix');
   const pred = await js('return [...document.querySelectorAll(".brief")].map(b => [b.dataset.m, /contrat tenu/.test(b.textContent)]);');
@@ -239,16 +239,26 @@ try {
   ok(await js('return document.querySelectorAll(".brief").length') === 12, 'générer : les 12 méthodes dans le résumé');
   ok(await js('return document.querySelector(".brief").dataset.m === "fusilier"'), 'générer : Fusilier en tête');
   const nR = (await st()).ramps.length;
-  const shown = await js('const p = [...document.querySelectorAll("main > .panel")].find(p => !p.querySelector(".briefs") && p.querySelector(".ramp")); return p.querySelectorAll(".ramp").length');
+  const shown = await js('const p = [...document.querySelectorAll("main > .panel")].find(p => !p.querySelector(".briefs") && p.id !== "diff" && p.querySelector(".ramp")); return p.querySelectorAll(".ramp").length');
   ok(shown === nR, 'générer : tous les nuanciers du système, crans complets', shown + ' / ' + nR);
   await click('.brief[data-m="hct"]');
   ok((await st()).method === 'hct' && /avec HCT/.test(await main()), 'générer : un clic dans le résumé choisit la méthode et montre le système');
-  ok(!(await js('return document.getElementById("cmpdetails").open')), 'générer : le détail est replié par défaut');
-  await js('document.getElementById("cmpdetails").open = true; document.getElementById("cmpdetails").dispatchEvent(new Event("toggle"));');
-  await setVal('#cmpramp', 'success');
-  ok(await js('return document.getElementById("cmpramp").value === "success" && document.getElementById("cmpdetails").open'), 'générer : le détail reste ouvert quand on change de nuancier');
-  await click('[data-pick="oklch"]');
-  ok((await st()).method === 'oklch', 'générer : choisir depuis le détail');
+  // deux ou trois méthodes de près : par défaut, la méthode choisie et Fusilier
+  const picked = () => js('return document.getElementById("diffpick").dataset.sel');
+  ok(await picked() === 'hct,fusilier', 'générer : de près, la méthode choisie et Fusilier par défaut', await picked());
+  await click('#diff [data-preset="leonardo,leonardoAdapted"]');
+  ok((await st()).compare.join(',') === 'leonardo,leonardoAdapted' && await js('return document.querySelectorAll("#diff .drow").length') === 2
+    && /mêmes couleurs|aucun cran/i.test(await js('return document.getElementById("diff").innerText')), 'générer : la sélection toute prête « Leonardo : original et adapté », avec où elles divergent');
+  await click('#diffpick [data-dm="apca"]');
+  await click('#diffpick [data-dm="oklch"]');
+  ok((await st()).compare.join(',') === 'leonardoAdapted,apca,oklch', 'générer : trois méthodes au plus, la plus ancienne cède sa place', (await st()).compare.join(','));
+  ok(await js('return document.querySelectorAll("#difftbl tbody tr").length') === 9 && await js('return document.querySelectorAll("#difftbl td.b").length') > 0,
+    'générer : ce que chacune donne au système, la meilleure de chaque ligne en gras');
+  await setVal('#difframp', 'success');
+  ok(await js('return document.getElementById("difframp").value === "success" && document.querySelectorAll("#diff .drow").length === 3'), 'générer : de près, sur un autre nuancier');
+  ok(await js('return decodeState(encodeState(state)).compare.length') === 3, 'générer : la sélection part dans le lien de partage');
+  await click('#difftbl [data-pick="oklch"]');
+  ok((await st()).method === 'oklch', 'générer : choisir depuis la comparaison');
   await click('.brief[data-m="anchored"]');
   ok((await st()).method === 'anchored', 'générer : « Ancres » (garder ses couleurs)');
   await click('.brief[data-m="fusilier"]');
@@ -516,7 +526,7 @@ try {
   await goStep(1);
   ok(await js('return document.querySelectorAll("#main .ramp").length') === N, 'étape 2 : les ' + N + ' nuanciers sont visibles');
   await goStep(2);
-  ok(await js('const p = [...document.querySelectorAll("main > .panel")].find(p => !p.querySelector(".briefs") && p.querySelector(".ramp")); return p.querySelectorAll(".ramp").length') === N, 'étape 3 : les ' + N + ' nuanciers sont visibles');
+  ok(await js('const p = [...document.querySelectorAll("main > .panel")].find(p => !p.querySelector(".briefs") && p.id !== "diff" && p.querySelector(".ramp")); return p.querySelectorAll(".ramp").length') === N, 'étape 3 : les ' + N + ' nuanciers sont visibles');
   await goStep(4);
   ok(await js('return document.querySelectorAll("#main .ramp").length') >= 2 * N, 'étape 5 : les ' + N + ' nuanciers, clair et sombre');
   await goStep(6); await click('[data-t="dtcgL"]');
