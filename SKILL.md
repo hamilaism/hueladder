@@ -6,7 +6,7 @@ description: >
   method", OKLCH, Fusilier, color-shades, Leonardo, HCT / Material tone, APCA, contrast curve,
   fixing a palette, uneven palette, interchangeable color families, dark mode of a palette,
   exporting colors to Figma / Tokens Studio / Tailwind; in French: échelle de couleur,
-  nuancier, palette de marque. Compares 11 scale-generation methods, plus the existing colors
+  nuancier, palette de marque. Compares 12 scale-generation methods, plus the existing colors
   as a witness, on a brand's real colors; audits existing palettes; produces a decision report,
   a contrast-locked tuner and DTCG tokens ready for Figma. Use whenever a few hand-picked
   colors must become complete, defensible scales, or an existing palette that isn't right
