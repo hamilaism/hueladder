@@ -208,8 +208,8 @@ Hueladder compares methods it did not invent, and it would not exist without the
 did.
 
 - **David Fusilier** ([@dfusilier](https://github.com/dfusilier)), for
-  [color-shades](https://github.com/dfusilier/color-shades): steps that target an exact
-  contrast, and names that carry it. Adapted, it is the default light-mode method; the
+  [color-shades](https://github.com/dfusilier/color-shades) ([try it online](https://www.davidfusilier.com/color-shades/)):
+  steps that target an exact contrast, and names that carry it. Adapted, it is the default light-mode method; the
   original, reproduced to the hex, sits next to it for comparison. It is also one of the step
   namings.
 - **Nate Baldwin** ([@NateBaldwinDesign](https://github.com/NateBaldwinDesign)), for
