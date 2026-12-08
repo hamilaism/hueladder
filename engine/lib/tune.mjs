@@ -133,12 +133,18 @@ export function luminanceQuantum(hex) {
  * L'écart de luminance au **voisinage réel** d'une couleur : la distance à la valeur de Y
  * atteignable la plus proche de chaque côté, la plus large des deux étant retenue.
  *
- * À ne pas confondre avec `luminanceQuantum`, qui renvoie l'écart au premier hex *différent*
- * — souvent un voisin à un LSB sur un seul canal, donc quasi identique en luminance. Ce
- * nombre-là est une borne basse, et s'en servir comme tolérance produit des tests rouges sans
- * raison : sur `chartreuse/200` il vaut 6,5·10⁻⁵ alors que le vrai trou entre deux valeurs
- * atteignables vaut 5,1·10⁻³, soit 79 fois plus. C'est ce trou qui borne l'erreur inévitable,
- * puisqu'une cible peut tomber n'importe où dedans.
+ * À ne pas confondre avec `luminanceQuantum`, qui renvoie l'écart au premier hex *différent*.
+ * Les deux ne mesurent pas la même chose, et aucune n'est toujours plus large que l'autre :
+ * - le premier hex différent est souvent un voisin à un LSB sur un seul canal, quasi identique
+ *   en luminance : sur `chartreuse/200`, le quantum vaut 6,5·10⁻⁵ quand le vrai trou entre deux
+ *   valeurs atteignables vaut 5,1·10⁻³, 79 fois plus ;
+ * - près du bord du gamut, c'est l'inverse : le premier hex différent peut sauter loin alors
+ *   qu'une luminance plus proche reste atteignable un peu plus loin sur l'axe. Le trou, plus
+ *   étroit, est alors la borne honnête.
+ * C'est ce trou qui borne l'erreur inévitable, puisqu'une cible peut tomber n'importe où dedans.
+ * Mesuré sur l'exemple synthétique (99 couleurs × clair et sombre) : le trou est plus étroit que
+ * le quantum pour 56 d'entre elles, et toutes sont sous le budget minimal de 3 % du contrat ;
+ * aucune tolérance n'en change (issue #1).
  */
 export function luminanceGap(hex, { window = 0.03, step = 0.0005 } = {}) {
   const { L, C, H } = hexToOklch(hex);

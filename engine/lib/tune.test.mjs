@@ -352,9 +352,9 @@ console.log('\n13 · le trou de grille — luminanceGap borne l\'erreur inévita
   // S'en servir comme tolérance de test produit des rouges sans raison. luminanceGap mesure le
   // trou réel — c'est lui qui borne l'erreur, une cible pouvant tomber n'importe où dedans.
   let worstRatio = 0, worstHex = null;
-  // Couleurs de l'exemple synthétique. La propriété n'est pas vraie partout : sur ses 99 couleurs,
-  // le trou est plus étroit que le quantum pour 31 d'entre elles (la tolérance est alors plus
-  // stricte, jamais plus lâche). Ces six-là illustrent le cas qui a motivé luminanceGap.
+  // Couleurs de l'exemple synthétique. La propriété n'est pas vraie partout : près du bord du
+  // gamut, le trou est plus étroit que le quantum (31 des 99 couleurs claires de l'exemple), et
+  // c'est alors lui la borne honnête. Ces six-là illustrent le cas qui a motivé luminanceGap.
   for (const hex of ['#0446c0', '#12161a', '#8b7300', '#bf2424', '#b32779', '#663100']) {
     const q = luminanceQuantum(hex), g = luminanceGap(hex);
     ok(g >= q, `le trou est au moins aussi large que le quantum — ${hex}`, `${g.toExponential(2)} ≥ ${q.toExponential(2)}`);
