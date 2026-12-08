@@ -5,8 +5,9 @@
 import {
   hexToOklch, oklchToHex, hexToLab, labToLch, lchToLab, labToHex, clipChromaLab, clipChromaOk,
   hexToRgb, rgbToHex, hexToLstar, contrastVsWhite, contrastVsBlack,
-  bisectLightness, hueDelta, lerpHue, lerp, hexToHsl, hslToHex,
+  bisectLightness, hueDelta, lerpHue, lerp, hexToHsl, hslToHex, relativeLuminance, contrastY,
 } from './color.mjs';
+import { luminanceForContrastVsBlack, solveAtLuminance, verifyTuning } from './tune.mjs';
 import { deltaE2000Hex } from './deltae.mjs';
 import { apcaLc } from './apca.mjs';
 import { hctFromHex, hctToHex } from './cam16.mjs';
@@ -398,9 +399,37 @@ function mTuned(ctx) {
   return ctx.steps.map((s, i) => ctx.tuned[s] || base[i]);
 }
 
+/**
+ * Corrigé : la palette en production, retouchée là seulement où elle ne tient pas la règle. Ce
+ * n'est pas une méthode de génération, c'est la palette de l'équipe, corrigée.
+ *
+ * Chaque cran lit le token qui porte son nom (le nom est ce que le code et Figma référencent) ;
+ * à défaut, une couleur au nom de rôle (« default ») posée là par son contraste. Le token est
+ * gardé tel quel s'il tient déjà le contrat du cran : les mêmes seuils franchis sur le fond clair
+ * que la cible, et un contraste à moins de 1 % de la cible (la tolérance de `verifyTuning`, celle
+ * que suppose RULE_MARGIN). Sinon, il est amené à la luminance du cran, teinte et chroma OKLCH
+ * gardées (`solveAtLuminance` réduit la chroma si le gamut l'exige). Un cran sans token vient de la
+ * méthode de base (`correctedBase`, le Fusilier adapté par défaut).
+ */
+function mCorrected(ctx) {
+  const base = ctx.scales[ctx.correctedBase] || ctx.scales.fusilier;
+  const bgY = relativeLuminance(ctx.lightBackground);
+  return ctx.steps.map((step, i) => {
+    const hex = ctx.anchors[step] || ctx.anchorPlacement.placements.find(p => p.index === i && !ctx.steps.includes(p.role))?.hex;
+    if (!hex) return base[i];
+    const targetY = luminanceForContrastVsBlack(21 ** (ctx.ladders.shade[i] / 200)), y = relativeLuminance(hex);
+    const holds = verifyTuning([{ y, targetY }]).ok
+      && ctx.thresholds.every(t => (contrastY(y, bgY) >= t) === (contrastY(targetY, bgY) >= t));
+    if (holds) return hex;
+    const { C, H } = hexToOklch(hex);
+    return solveAtLuminance(targetY, C, H).hex;
+  });
+}
+
 export const METHOD_IMPL = {
   existing: mExisting,
   anchored: mAnchored,
+  corrected: mCorrected,
   tuned: mTuned,
   oklch: mOklch,
   fusilier: mFusilier,
@@ -415,9 +444,12 @@ export const METHOD_IMPL = {
   tailwind: mTailwind,
 };
 
-/** Ordre de calcul : `anchored` a besoin de `fusilier`, `existing` du placement des ancres. */
+/**
+ * Ordre de calcul : `anchored` a besoin de `fusilier`, `existing` du placement des ancres,
+ * `corrected` de sa méthode de base, `tuned` de la sienne (qui peut être `corrected`).
+ */
 export const METHOD_COMPUTE_ORDER = [
-  'oklch', 'fusilier', 'colorshades', 'mix', 'hct', 'leonardo', 'leonardoAdapted', 'apca', 'easing', 'curves', 'tailwind', 'existing', 'anchored', 'tuned',
+  'oklch', 'fusilier', 'colorshades', 'mix', 'hct', 'leonardo', 'leonardoAdapted', 'apca', 'easing', 'curves', 'tailwind', 'existing', 'anchored', 'corrected', 'tuned',
 ];
 
 /** Méthodes creuses : elles n'ont pas de valeur à tous les steps. */

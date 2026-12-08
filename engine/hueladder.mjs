@@ -12,7 +12,7 @@ import { applyNaming, NAMINGS } from './lib/naming.mjs';
 import { parseInput, groupItems, normHex, slug } from './lib/import.mjs';
 import { suggestSystem, suggestNeutral } from './lib/suggest.mjs';
 import { diagnose, applyAction, describe, proposeGrouping } from './lib/diagnose.mjs';
-import { compareMethods, compareDark, methodDiff } from './lib/compare.mjs';
+import { compareMethods, compareDark, methodDiff, correctedRow } from './lib/compare.mjs';
 import { contractChecks } from './lib/contract.mjs';
 import { tokenTrees, usageGuide, guideData, migrationTable, cssVariables, tailwindConfig, tailwindTheme } from './lib/outputs.mjs';
 import { packageFiles } from './lib/package.mjs';
@@ -53,9 +53,10 @@ Trois entrées : créer un système, auditer l'existant, comprendre les méthode
   fix <spec> <constat> <action>         applique une action du diagnostic (numéros 1, 2…)
   group <spec> [--write]                le regroupement proposé d'un coup : familles en doublon
                                         fusionnées, couleurs hors famille déplacées
-  compare <spec> [--dark] [--bg #hex]   les méthodes, et ce que chacune donnera au contrat
-          [--methods a,b,c] [--ramp n]  deux ou trois méthodes de près : couleurs cran par cran,
-                                        écart ΔE entre elles, ce que chacune donne au système
+  compare <spec> [--dark] [--bg #hex]   les méthodes, et ce que chacune donnera au contrat ;
+          [--methods a,b,c] [--ramp n]  depuis une palette importée, les tokens gardés à leur nom
+          [--write <méthode>]           et la palette corrigée ; --methods : deux ou trois méthodes
+                                        de près ; --write : adopter une méthode (ou corrected)
   check <spec>                          le contrat du système (code de sortie 1 si rouge)
   export <spec> --format <f>            css | tailwind | tailwind4 | dtcg | dtcg-dark | guide
                                         | palette | migration | package (dossier, --out)
@@ -65,8 +66,8 @@ Trois entrées : créer un système, auditer l'existant, comprendre les méthode
   --json           sortie en données, pour un agent
   --lang fr        textes en français (sinon la langue de la spec, ou l'anglais)
 
-Une commande qui modifie la spec (new, import, suggest --write, fix) l'écrit sur --out, ou
-sur place pour suggest et fix.`;
+Une commande qui modifie la spec (new, import, suggest --write, fix, compare --write) l'écrit
+sur --out, ou sur place pour suggest, fix et compare.`;
 const HELP_EN = `hueladder — color scales whose step names carry their contrast
 
 Three ways in: create a system, audit what exists, understand the methods.
@@ -96,9 +97,10 @@ Three ways in: create a system, audit what exists, understand the methods.
   fix <spec> <finding> <action>         apply one diagnosis action (numbers 1, 2…)
   group <spec> [--write]                the proposed regrouping in one go: duplicate families
                                         merged, off-family colors moved
-  compare <spec> [--dark] [--bg #hex]   the methods, and what each one will give the contract
-          [--methods a,b,c] [--ramp n]  two or three methods closely: colours step by step, the
-                                        ΔE gap between them, what each one gives the system
+  compare <spec> [--dark] [--bg #hex]   the methods, and what each one will give the contract;
+          [--methods a,b,c] [--ramp n]  from an imported palette, the tokens kept at their name
+          [--write <method>]            and the corrected palette; --methods: two or three methods
+                                        closely; --write: adopt a method (or corrected)
   check <spec>                          the system contract (exit code 1 if red)
   export <spec> --format <f>            css | tailwind | tailwind4 | dtcg | dtcg-dark | guide
                                         | palette | migration | package (folder, --out)
@@ -108,8 +110,8 @@ Three ways in: create a system, audit what exists, understand the methods.
   --json           data output, for an agent
   --lang fr        French texts (otherwise the spec's language, or English)
 
-A command that changes the spec (new, import, suggest --write, fix) writes it to --out, or
-in place for suggest and fix.`;
+A command that changes the spec (new, import, suggest --write, fix, compare --write) writes
+it to --out, or in place for suggest, fix and compare.`;
 
 const argv = process.argv.slice(2);
 const flag = name => { const i = argv.indexOf('--' + name); return i < 0 ? null : (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : true); };
@@ -311,10 +313,22 @@ const commands = {
       for (const f of D.figures) console.log(`${f.label.padEnd(lw)}${D.methods.map(m => ((f.best.includes(m) ? '* ' : '  ') + f.text[m]).padEnd(w)).join('')}${f.good}`);
       return console.log(L('* : la meilleure valeur de la ligne parmi ces méthodes.', '* : the best value of the line among these methods.'));
     }
-    const rows = compareMethods(data, { lang });
+    // --write <méthode> : l'adopter (coreMethod), comme fix le fait pour « régénérer » ; les réglages partent avec l'ancienne
+    if (typeof flag('write') === 'string') {
+      const m = flag('write');
+      if (!data.metrics[m] || ['existing', 'tuned'].includes(m)) die(L(`--write : une méthode de compare (ou corrected), reçu « ${m} »`, `--write: a method from compare (or corrected), got “${m}”`));
+      raw.coreMethod = m; delete raw.tunedBase; raw.ramps = raw.ramps.map(({ tuned, ...r }) => r);
+      return saveSpec(raw, flag('out') || args[0]);
+    }
+    // la palette corrigée en dernier, à part : ce n'est pas une méthode
+    const rows = [...compareMethods(data, { lang }), ...[correctedRow(data, { lang })].filter(Boolean)];
     if (asJson) return emit(JSON.stringify(rows.map(({ fails, ...r }) => ({ ...r, fails: fails.map(f => f.label + ' — ' + f.detail) })), null, 2));
     const en = lang === 'en';
-    for (const r of rows) console.log(`${r.method.padEnd(16)} ${r.holds ? (en ? '✓ contract held  ' : '✓ contrat tenu   ') : `✗ ${String(r.fails.length).padStart(2)} ${en ? 'check(s)    ' : 'contrôle(s)  '}`} ΔE ${r.deltaE.toFixed(1).padStart(5)}   ${en ? 'crossings' : 'croisements'} ${r.crossings}`);
+    for (const r of rows) console.log(`${r.correction ? '\n' : ''}${r.method.padEnd(16)} ${r.holds ? (en ? '✓ contract held  ' : '✓ contrat tenu   ') : `✗ ${String(r.fails.length).padStart(2)} ${en ? 'check(s)    ' : 'contrôle(s)  '}`} ΔE ${r.deltaE.toFixed(1).padStart(5)}   ${en ? 'crossings' : 'croisements'} ${String(r.crossings).padEnd(3)}`
+      + (r.migration ? `   ${en ? 'kept' : 'gardés'} ${String(r.migration.kept).padStart(3)}/${r.migration.tokens}   ${en ? 'by name' : 'au nom'} ΔE ${r.migration.meanDE.toFixed(1).padStart(4)} (max ${r.migration.maxDE.toFixed(1)})` : '')
+      + (r.correction ? (en ? '   ← your palette, corrected (not a method)' : '   ← ta palette, corrigée (pas une méthode)') : ''));
+    if (rows.some(r => r.migration)) console.log('\n' + (en ? 'kept: tokens whose value stays at their own name (ΔE2000 under 1); by name: the gap at that name. ΔE: the gap where each colour\'s contrast places it. --write <method> to adopt one (--write corrected for the corrected palette).'
+      : 'gardés : tokens dont la valeur reste à leur propre nom (ΔE2000 sous 1) ; au nom : l\'écart à ce nom. ΔE : l\'écart là où le contraste de chaque couleur la pose. --write <méthode> pour en adopter une (--write corrected pour la palette corrigée).'));
   },
 
   check() {

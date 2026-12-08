@@ -24,7 +24,7 @@ function step(title) { console.log(`\n\x1b[1m${title}\x1b[0m`); }
 
 // ---------------------------------------------------------------- 1. colorimétrie
 step('1 · Colorimétrie — vecteurs de test publiés');
-for (const mod of ['deltae', 'apca', 'cam16', 'leonardo', 'colorshades', 'tune', 'analysis', 'crans', 'naming', 'dark', 'audit', 'options', 'modes']) {
+for (const mod of ['deltae', 'apca', 'cam16', 'leonardo', 'colorshades', 'tune', 'analysis', 'crans', 'naming', 'dark', 'audit', 'options', 'modes', 'corrected']) {
   try {
     execFileSync('node', [join(HERE, 'lib', `${mod}.test.mjs`)], { stdio: 'pipe' });
     ok(`lib/${mod}.test.mjs`);
@@ -286,6 +286,12 @@ step('3 ter · hueladder.mjs — les gestes du studio, pour un agent');
       o.accepted?.length === 1 && o.notes?.length === 1 && after.length === old.length - 1
         ? ok('import + fix : l\'exception acceptée est gardée dans la spec, avec sa note, et ne revient pas') : ko('fix accept');
     } else ko('import', 'aucun cran mal nommé trouvé sur une palette aux noms faux');
+    // faire évoluer la palette livrée : le coût de chaque méthode au nom des tokens, la palette corrigée à part, adoptée par --write
+    const ev = JSON.parse(hueladder('compare', 'old.json', '--json')), last = ev[ev.length - 1];
+    hueladder('compare', 'old.json', '--write', 'corrected');
+    ev.slice(0, -1).every(r => r.migration && r.migration.tokens === 3 && !r.correction) && last.method === 'corrected' && last.correction && last.holds
+      && JSON.parse(readFileSync(join(dir, 'old.json'), 'utf8')).coreMethod === 'corrected' && JSON.parse(hueladder('check', 'old.json', '--json')).every(c => c.pass)
+      ? ok(`compare : tokens gardés à leur nom par méthode, palette corrigée à part (${last.migration.changed}/3 changent, contrat tenu), --write corrected l'adopte`) : ko('compare corrected', JSON.stringify(last));
     const cmp = JSON.parse(hueladder('compare', 'acme.json', '--json'));
     cmp[0].method === 'fusilier' ? ok('compare : Fusilier d\'abord (le défaut), ' + cmp.filter(r => r.holds).length + ' méthode(s) tiennent le contrat') : ko('compare', cmp[0].method);
     const df = JSON.parse(hueladder('compare', 'acme.json', '--methods', 'leonardo,leonardoAdapted,apca,oklch', '--json'));

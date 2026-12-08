@@ -236,7 +236,17 @@ try {
   const real = await js('const { data } = dataOf({ tuned: false }); return data.methodOrder.filter(m => !["existing","tuned"].includes(m)).map(m => [m, contractChecks({ ...data, meta: { ...data.meta, coreMethod: m } }).filter(c => !c.pass && c.area !== "dark").length === 0]);');
   const R0 = Object.fromEntries(real);
   ok(pred.every(([m2, p2]) => R0[m2] === p2), 'générer : la prédiction affichée est celle du contrat', JSON.stringify(pred));
-  ok(await js('return document.querySelectorAll(".brief").length') === 12, 'générer : les 12 méthodes dans le résumé');
+  ok(await js('return document.querySelectorAll(".briefs .brief").length') === 12, 'générer : les 12 méthodes dans le résumé');
+  // depuis une palette importée : les tokens gardés à leur nom, et la palette corrigée offerte à part, sans compter comme une méthode
+  ok(await js('return document.querySelectorAll(".briefs .brief .bd small").length') === 12 && /\d+\/\d+ gardés/.test(await text('.brief[data-m="fusilier"] .bd')),
+    'générer : chaque méthode dit combien de tokens elle garde à leur nom');
+  ok(/Pas une méthode : ta palette, corrigée/.test(await text('.corr')) && /contrat tenu/.test(await text('.corr .brief[data-m="corrected"]'))
+    && /Ta palette, corrigée, tient le contrat en changeant \d+ tokens? sur \d+/.test(m), 'générer : la palette corrigée, offerte à part, tient le contrat');
+  await click('#lang');
+  ok(/Not a method: your palette, corrected/.test(await text('.corr')) && /\d+\/\d+ kept/.test(await text('.brief[data-m="fusilier"] .bd'))
+    && /Your palette, corrected, holds the contract by changing/.test(await main()), 'générer, en anglais : la palette corrigée et les tokens gardés');
+  await noMissingKeys('EN, générer depuis une palette');
+  await click('#lang');
   ok(await js('return document.querySelector(".brief").dataset.m === "fusilier"'), 'générer : Fusilier en tête');
   const nR = (await st()).ramps.length;
   const shown = await js('const p = [...document.querySelectorAll("main > .panel")].find(p => !p.querySelector(".briefs") && p.id !== "diff" && p.querySelector(".ramp")); return p.querySelectorAll(".ramp").length');
@@ -259,6 +269,9 @@ try {
   ok(await js('return decodeState(encodeState(state)).compare.length') === 3, 'générer : la sélection part dans le lien de partage');
   await click('#difftbl [data-pick="oklch"]');
   ok((await st()).method === 'oklch', 'générer : choisir depuis la comparaison');
+  await click('.corr .brief[data-m="corrected"]');
+  ok((await st()).method === 'corrected' && /avec Ta palette, corrigée/.test(await main()) && await js('return specOf({ tuned: false }).coreMethod') === 'corrected',
+    'générer : adopter la palette corrigée (coreMethod « corrected »)');
   await click('.brief[data-m="anchored"]');
   ok((await st()).method === 'anchored', 'générer : « Ancres » (garder ses couleurs)');
   await click('.brief[data-m="fusilier"]');

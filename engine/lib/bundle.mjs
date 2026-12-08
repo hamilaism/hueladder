@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // ordre de dépendance : un module n'importe que des modules placés avant lui
-export const BROWSER_MODULES = ['color', 'deltae', 'apca', 'cam16', 'leonardo', 'colorshades', 'methods', 'analysis', 'tune', 'cvd', 'dataviz', 'gradient', 'hicontrast', 'p3', 'dark', 'build', 'crans', 'naming', 'import', 'suggest', 'diagnose', 'outputs', 'zip', 'contract', 'explain', 'compare', 'pairs', 'figma', 'audit', 'package'];
+export const BROWSER_MODULES = ['color', 'tune', 'deltae', 'apca', 'cam16', 'leonardo', 'colorshades', 'methods', 'analysis', 'cvd', 'dataviz', 'gradient', 'hicontrast', 'p3', 'dark', 'build', 'crans', 'naming', 'import', 'suggest', 'diagnose', 'outputs', 'zip', 'contract', 'explain', 'compare', 'pairs', 'figma', 'audit', 'package'];
 
 export function wrapModule(src, name) {
   const exported = [];

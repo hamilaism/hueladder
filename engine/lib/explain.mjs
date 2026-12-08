@@ -250,7 +250,7 @@ export function methodRow(data, m) {
 /** Les méthodes comparées. L'existant n'y entre que si des couleurs ont été fournies, au-delà d'une par teinte. */
 export function methodTable(data) {
   const supplied = (data.anchorMap || []).length > data.meta.rampCount;
-  return data.methodOrder.filter(m => data.metrics[m] && !['tuned', 'anchored'].includes(m) && (m !== 'existing' || supplied)).map(m => methodRow(data, m));
+  return data.methodOrder.filter(m => data.metrics[m] && !['tuned', 'anchored', 'corrected'].includes(m) && (m !== 'existing' || supplied)).map(m => methodRow(data, m));
 }
 
 /** Sur combien de teintes une paire tient son seuil, avec une méthode, et les couleurs en jeu. */

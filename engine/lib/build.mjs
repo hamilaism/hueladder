@@ -41,7 +41,7 @@ function synthesizeSeed(anchors, ladders, seedIndex) {
 
 /** Ordre d'affichage : l'existant d'abord (le point de départ), le core mis en avant. */
 export const METHOD_DISPLAY_ORDER = [
-  'existing', 'tuned', 'anchored', 'oklch', 'fusilier', 'colorshades', 'mix', 'hct', 'leonardo', 'leonardoAdapted', 'apca', 'easing', 'curves', 'tailwind',
+  'existing', 'tuned', 'corrected', 'anchored', 'oklch', 'fusilier', 'colorshades', 'mix', 'hct', 'leonardo', 'leonardoAdapted', 'apca', 'easing', 'curves', 'tailwind',
 ];
 
 const n1 = (x, lang) => {
@@ -56,7 +56,23 @@ function methodCatalog(spec, ladders, rules, tunedBase) {
   const first = spec.steps[0], last = spec.steps[n - 1], seed = spec.seedStep;
   const roles = Object.keys(spec.anchorRoles || {}).join(', ');
   const anyTuned = spec.ramps.some(r => r.tuned);
+  // la palette corrigée n'a de sens que pour une palette importée (ses couleurs ne sont pas épinglées)
+  const correctable = !spec.demo && (spec.pinDefault === false || spec.coreMethod === 'corrected');
+  const base = spec.correctedBase || 'fusilier';
   return {
+    ...(correctable ? { corrected: {
+      label: t(() => 'Ta palette, corrigée', () => 'Your palette, corrected'),
+      short: t(() => 'Corrigée', () => 'Corrected'),
+      generated: true,
+      desc: t(() => `La palette en production, retouchée là seulement où elle ne tient pas la règle : chaque cran lit le token qui porte son nom. `
+        + `Il est gardé tel quel s'il tient déjà le contrat du cran (les mêmes seuils franchis que la cible, un contraste à moins de 1 % de la cible) ; `
+        + `sinon, il est amené au contraste du cran en gardant sa teinte et sa chroma OKLCH. Les crans sans token viennent de « ${base} ». `
+        + `Ce n'est pas une méthode : c'est la palette de l'équipe, corrigée, avec le moins de tokens changés possible.`,
+      () => `The palette in production, touched only where it does not hold the rule: each step reads the token that carries its name. `
+        + `It is kept as is when it already holds the step's contract (the same thresholds crossed as the target, contrast within 1% of the target); `
+        + `otherwise it is brought to the step's contrast, keeping its OKLCH hue and chroma. Steps without a token come from “${base}”. `
+        + `Not a method: the team's own palette, corrected, with as few tokens changed as possible.`),
+    } } : {}),
     ...(anyTuned ? { tuned: {
       label: t(() => 'Réglé à la main (luminance verrouillée)', () => 'Hand-tuned (locked luminance)'),
       short: t(() => 'Réglé', () => 'Tuned'),
@@ -370,6 +386,7 @@ export function buildData(spec) {
    */
   const darkCfg = spec.darkMode || null;
   const lightBackground = spec.lightBackground || '#ffffff';
+  const thresholds = spec.contract?.thresholds ?? [3, 4.5, 7];
   let dark = null;
   if (darkCfg) {
     const background = darkCfg.background;
@@ -427,7 +444,8 @@ export function buildData(spec) {
   const methodOrder = METHOD_DISPLAY_ORDER.filter(m => methods[m]);
   const coreMethod = spec.coreMethod || 'fusilier';
   // la méthode qui reçoit l'éclat vif : celle du core, ou celle sous les réglages
-  const vividBase = coreMethod === 'tuned' ? tunedBase : ['existing', 'anchored'].includes(coreMethod) ? null : coreMethod;
+  // (jamais la palette corrigée : l'éclat vif changerait les tokens qu'elle garde)
+  const vividBase = coreMethod === 'tuned' ? (tunedBase === 'corrected' ? null : tunedBase) : ['existing', 'anchored', 'corrected'].includes(coreMethod) ? null : coreMethod;
   const vividBell = profileOnLadder(ladders.shade, n, BELL_CHROMA);
 
   // Déclinaisons de teinte : opt-in par la spec. Générées avec la méthode core, sauf si
@@ -493,6 +511,7 @@ export function buildData(spec) {
       seed, anchors, steps: allSteps, n: nAll, seedIndex: seedIndexAll, ladders,
       tuned: rspec.tuned || null,
       tunedBase,
+      correctedBase: spec.correctedBase || 'fusilier', lightBackground, thresholds,
       isNeutral: rspec.kind === 'neutral',
       anchorPlacement,
       scales: {},
@@ -844,7 +863,7 @@ export function buildData(spec) {
       maxHueDrift: spec.contract?.maxHueDrift ?? 25,
       // sans budget déclaré, la dispersion se juge contre le plancher sRGB de chaque cran
       maxRelativeSpread: spec.contract?.maxRelativeSpread ?? null,
-      thresholds: spec.contract?.thresholds ?? [3, 4.5, 7],
+      thresholds,
       // la norme qui écrit la règle : WCAG 2 par défaut ; `apca` ajoute la règle relue en Lc
       norm: spec.contract?.norm === 'apca' ? 'apca' : 'wcag2',
     },
