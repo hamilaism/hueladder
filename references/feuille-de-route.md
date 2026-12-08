@@ -212,6 +212,32 @@ d'UI Colors), configuration partageable par URL, sorties P3 et alpha calculées 
 À vérifier sur un vrai fichier avant de le promettre : le nom des modes à l'import Figma, et
 l'objet couleur DTCG 2025.10 dans Tokens Studio et Style Dictionary.
 
+## Septième passage : un parcours par cas d'usage (2026-12-08)
+
+| Retour | Ce qui a été fait |
+|---|---|
+| Le skill ne traite que la création | `SKILL.md` demande ce que la personne vient faire et ouvre un fichier par cas : `use-cases/create.md`, `evolve.md`, `exception.md`, `audit.md`, `understand.md` |
+| Faire évoluer une palette livrée en changeant le moins de tokens | `compare` compte, par méthode, les tokens gardés à leur nom ; la palette corrigée (`coreMethod: "corrected"`, pas une méthode) garde chaque token qui tient son cran |
+| Tordre la règle pour une couleur de marque | `diagnose` et `exception` mesurent le coût d'un hex gardé à un cran, en clair et en sombre, avec trois sorties ; si on le garde, le guide et les tokens le disent |
+| Les équipes produit n'utilisent pas le skill de fabrication | le paquet livre `ai/skills/<id>-colors/SKILL.md`, le guide en skill d'agent, en lecture seule |
+
+Hors de ce passage, par choix : l'architecture multi-marques (une solution à part) et la
+couche sémantique (un autre bloc).
+
+Reste à faire sur ces parcours :
+
+- après une exception gardée (option c), `check` reste rouge, ce qui est juste, mais la ligne
+  de précision dit que la méthode vise mal ; elle devrait nommer l'exception. La commande
+  `check` ignore aussi `assumed`, que seul le studio accepte ;
+- `fix … regen` retire `tuned`, donc la valeur gardée disparaît sans le dire, alors que
+  l'entrée `accepted` reste et fait taire le constat ;
+- l'option (b) livre le 400 régénéré, pas le hex exact : les chiffres le disent, mais le
+  marketing peut croire l'inverse ;
+- dans le studio, une couleur de marque entrée seule (rôle `default`) ne produit pas de constat
+  « mal nommé » : seule la commande `exception` couvre ce cas ;
+- la palette corrigée garde la teinte de chaque token : la dérive de teinte est le seul contrôle
+  qu'elle ne garantit pas.
+
 ## V2 et V3 de la 1.0
 
 Repris, ligne par ligne, dans le backlog de la 1.1 en tête de ce document.
