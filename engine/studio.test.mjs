@@ -397,6 +397,7 @@ try {
       same: JSON.stringify(files.find(f => f[0].endsWith('.hueladder.json'))[1].trim()) === JSON.stringify(JSON.stringify(specOf({ tuned: true }), null, 2)) };`);
   const need = ['README.md', 'code/colors.css', 'code/tailwind-v4.css', 'code/tailwind.config.js', 'figma/Light.tokens.json', 'figma/Dark.tokens.json', 'tokens-studio/tokens.json', 'ai/color-guide.md', 'ai/palette.json', 'migration.md'];
   ok(need.every(p => pkg.paths.includes(p)) && pkg.sig === '80,75,3,4', 'paquet : un dossier par destination, archive zip valide', need.filter(p => !pkg.paths.includes(p)).join(', '));
+  ok(pkg.paths.some(p => /^ai\/skills\/[a-z0-9-]+-colors\/SKILL\.md$/.test(p)), 'paquet : le guide en skill d\'agent');
   ok(pkg.fig && pkg.fig.colorSpace === 'srgb' && pkg.fig.components.length === 3 && /^#[0-9a-f]{6}$/.test(pkg.fig.hex), 'paquet Figma : couleurs au format objet de l\'import natif');
   ok(pkg.same, 'paquet : la spec est celle de l\'onglet Spec');
   ok(/@theme \{/.test(outs.tw4) && /--color-blue-500: #/.test(outs.tw4), 'Tailwind 4 : bloc @theme');

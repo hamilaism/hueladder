@@ -5152,7 +5152,7 @@ function naturalStep(hex) {
 }
 function guessKind(name, chroma) {
   if (/error|danger|critical|negative|success|positive|valid|warning|caution|attention|info|notice/.test(name)) return 'system';
-  if (chroma < 0.035 || /neutral|gr[ae]y|slate|zinc|stone|sand|mono|ink/.test(name)) return 'neutral';
+  if (chroma < 0.035 || /(^|[^a-z])(neutral|gr[ae]y|slate|zinc|stone|sand|mono|ink)/.test(name)) return 'neutral';
   return 'product';
 }
 
@@ -8065,11 +8065,25 @@ function packageFiles(spec, data, { lang = spec.lang || 'en', specJson = spec, a
     $metadata: { tokenSetOrder: Object.keys(sets) },
   }));
 
-  add('ai/color-guide.md', usageGuide(spec, data, { lang }));
+  const guide = usageGuide(spec, data, { lang });
+  add('ai/color-guide.md', guide);
   add('ai/palette.json', json(guideData(spec, data)));
+  // le même guide en skill d'agent, pour le dépôt du produit : les équipes qui utilisent le nuancier
+  const skill = skillName(id);
+  add(`ai/skills/${skill}/SKILL.md`, skillHeader(skill, spec.brand || id, fr) + guide);
   if (audit) add('migration.md', migrationTable(spec, data, { lang }));
   if (audit) add('decision.md', decisionMarkdown(decisionFor(data, spec.ramps.filter(r => !r.derived), { lang, accepted: (spec.accepted || []).map(a => a.key) }), { lang, brand: spec.brand }));
   return files;
+}
+
+// Un nom de skill : minuscules, chiffres et tirets.
+const skillName = id => (String(id).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'brand') + '-colors';
+
+function skillHeader(name, brand, fr) {
+  const description = fr
+    ? `Choisir les tokens de couleur de ${brand} en construisant ou en relisant une interface : quel cran pour un fond, une bordure, un texte, une icône ou un état, et si une paire passe le contraste. À utiliser pour choisir un token de couleur, vérifier une paire texte / fond, régler un survol ou un état pressé, ou relire les couleurs d'un écran. En lecture seule : ne change jamais le nuancier ; un changement de couleur passe par Hueladder et sa spec.`
+    : `Pick ${brand}'s colour tokens when building or reviewing an interface: which step for a background, a border, text, an icon or a state, and whether a pair passes contrast. Use when choosing a colour token, checking a text/background pair, styling a hover or pressed state, or reviewing a screen's colours. Read-only: it never changes the scale; a colour change goes through Hueladder and its spec.`;
+  return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n`;
 }
 
 function readme({ id, brand, dark, audit, fr, variants, cvd }) {
@@ -8095,6 +8109,8 @@ function readme({ id, brand, dark, audit, fr, variants, cvd }) {
     `## ${T('IA', 'AI')}`, '',
     T('`ai/color-guide.md` explique la règle et le rôle de chaque cran ; `ai/palette.json` donne les mêmes informations en données. À joindre au contexte d\'un agent qui produit des interfaces.',
       '`ai/color-guide.md` explains the rule and each step\'s role; `ai/palette.json` holds the same as data. Add both to the context of an agent that builds interfaces.'), '',
+    T(`\`ai/skills/${skillName(id)}/\` : le même guide en skill d'agent. Copier le dossier dans le dépôt du produit, là où l'agent lit ses skills (\`.claude/skills/\` pour Claude Code) : il choisit alors ses tokens par la règle, sans qu'on la lui rappelle.`,
+      `\`ai/skills/${skillName(id)}/\`: the same guide as an agent skill. Copy the folder into the product repo, where the agent reads its skills (\`.claude/skills/\` for Claude Code): it then picks tokens by the rule without being reminded.`), '',
     ...(cvd ? [`## ${T('Modes daltoniens', 'Colour-blind modes')}`, '', T('Les fichiers `*-protan-deutan` et `*-tritan` gardent la luminance de chaque couleur : contrastes et règle du nom identiques ; seules les teintes des couleurs de statut tournent pour rester distinguables.', 'The `*-protan-deutan` and `*-tritan` files keep every colour\'s luminance: contrasts and the naming rule are identical; only status hues turn to stay distinguishable.'), ''] : []),
     ...(audit ? [`## ${T('Migration', 'Migration')}`, '', T('`migration.md` : chaque couleur d\'aujourd\'hui, ce qu\'elle devient, de combien elle bouge. `decision.md` : garder ou régénérer, en trois minutes de lecture.', '`migration.md`: each current colour, what it becomes, how far it moves. `decision.md`: keep or regenerate, a three-minute read.'), ''] : []),
   ].join('\n');

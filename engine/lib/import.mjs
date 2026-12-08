@@ -105,7 +105,7 @@ export function naturalStep(hex) {
 }
 export function guessKind(name, chroma) {
   if (/error|danger|critical|negative|success|positive|valid|warning|caution|attention|info|notice/.test(name)) return 'system';
-  if (chroma < 0.035 || /neutral|gr[ae]y|slate|zinc|stone|sand|mono|ink/.test(name)) return 'neutral';
+  if (chroma < 0.035 || /(^|[^a-z])(neutral|gr[ae]y|slate|zinc|stone|sand|mono|ink)/.test(name)) return 'neutral';
   return 'product';
 }
 

@@ -5,8 +5,8 @@
 > standalone HTML studio (hueladder.html), and a CLI whose every command answers in JSON.
 
 To install as an agent skill: `npx skills add hamilaism/hueladder`.
-For an agent: read SKILL.md first (the conversation path, one decision at a time), then use the
-CLI with `--json`. Never re-implement the colour science: it lives in engine/lib, validated
+For an agent: read SKILL.md first (what the person came to do, then one file per use case, one
+decision at a time), then use the CLI with `--json`. Never re-implement the colour science: it lives in engine/lib, validated
 against published vectors and, for the methods, against their original libraries.
 Compare methods on named criteria, each with its best value: the adapted Fusilier (David Fusilier's
 contrast targets, on an OKLCH path instead of color-shades' HSL) is Hueladder's default for one
@@ -30,7 +30,12 @@ from the chosen number of steps, never from the method.
 
 ## Docs
 
-- [SKILL.md](SKILL.md): the three entries and the seven Create decisions, in conversation
+- [SKILL.md](SKILL.md): what the person came to do, and how to lead, whatever the path
+- [use-cases/create.md](use-cases/create.md): complete scales from a few colors, the seven decisions
+- [use-cases/evolve.md](use-cases/evolve.md): improve a shipped palette, changing as few tokens as possible
+- [use-cases/exception.md](use-cases/exception.md): keep a brand color the rule doesn't place there, with its measured cost
+- [use-cases/audit.md](use-cases/audit.md): what a palette is worth, without changing anything
+- [use-cases/understand.md](use-cases/understand.md): the methods, and how to choose one
 - [references/audit.md](references/audit.md): how to read and present an audit, thresholds and why
 - [references/methods.md](references/methods.md): the frame (space ≠ method ≠ tool), five families, conformance
 - [references/brand-spec.md](references/brand-spec.md): every spec key

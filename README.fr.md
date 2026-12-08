@@ -315,7 +315,8 @@ Prompt de démarrage, à adapter :
 ## Contenu du dépôt
 
 ```
-SKILL.md              le skill Claude Code (ce dépôt est le skill)
+SKILL.md              le skill Claude Code (ce dépôt est le skill) : demande ce que vous venez faire
+use-cases/            un parcours par cas d'usage : créer, faire évoluer, exception, auditer, comprendre
 install.sh            l'installe dans ~/.claude/skills/hueladder
 hueladder.html        le studio, généré par engine/studio.mjs — à ouvrir d'un double-clic
 references/           la méthode : spec, studio, lecture des résultats, extraction, régleur,

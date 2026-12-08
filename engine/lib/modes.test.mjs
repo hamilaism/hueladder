@@ -7,6 +7,7 @@ import { simulate, distance } from './cvd.mjs';
 import { measureGradient } from './gradient.mjs';
 import { packageFiles } from './package.mjs';
 import { verifyTokens } from './audit.mjs';
+import { guessKind } from './import.mjs';
 
 const spec = applyNaming({
   id: 'm', brand: 'M', naming: 'grid', stepList: ['50', '100', '200', '300', '400', '500', '600', '700', '800', '900', '950'],
@@ -39,6 +40,14 @@ for (const m of d.cvd) {
   });
 }
 const files = Object.fromEntries(packageFiles(spec, d, {}));
+// l'import : « pink » contient « ink » sans être un neutre
+assert.equal(guessKind('pink', 0.15), 'product');
+assert.equal(guessKind('ink', 0.15), 'neutral');
+assert.equal(guessKind('brand-grey', 0.15), 'neutral');
+// le skill d'usage : l'en-tête d'un skill, puis le guide mot pour mot
+const skill = files['m-colors/ai/skills/m-colors/SKILL.md'];
+assert.ok(skill && /^---\nname: m-colors\ndescription: ".+"\n---\n\n/.test(skill), 'skill d\'usage : en-tête name + description');
+assert.ok(skill.endsWith(files['m-colors/ai/color-guide.md']), 'skill d\'usage : le guide, tel quel');
 for (const mode of ['light-protan-deutan', 'light-tritan', 'dark-protan-deutan', 'dark-tritan']) {
   const txt = files[`m-colors/code/tokens/m.${mode}.tokens.json`];
   assert.ok(txt, mode + ' livré');

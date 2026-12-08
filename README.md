@@ -61,7 +61,7 @@ One package, one folder per destination:
 | `code/` | CSS variables, Tailwind 3 and 4, DTCG tokens |
 | `figma/` | one file per mode, for Figma's native variable import |
 | `tokens-studio/` | the same tokens for Tokens Studio |
-| `ai/` | a usage guide and the same data as JSON, for agents as much as for people |
+| `ai/` | a usage guide and the same data as JSON, for agents as much as for people, plus the guide as an agent skill to drop into the product repo |
 
 Plus a before/after migration table and the spec that rebuilds everything, bit for bit.
 Hueladder ships the scale, not a semantic layer: each step says what it is good for, and the
@@ -147,8 +147,17 @@ With Claude Code, `./install.sh` does the same from a clone: it links the reposi
 copying it, so a `git pull` updates the skill. Either way, the agent needs Node.js to run the
 engine.
 
-Then just ask: *"Turn #2f5bd3 into an accessible color scale, with a dark mode"*, or *"Audit
-the colors in tokens.css"*. The agent answers in your language.
+Then just ask. The skill first works out what you came to do, and follows one path per use case:
+
+- *"Turn #2f5bd3 into an accessible color scale, with a dark mode."*
+- *"Fix the palette in tokens.css, but change as few tokens as possible."*
+- *"Marketing wants our orange #ff5a00 to be orange-500. What does that cost us?"*
+- *"Audit the colors in tokens.css."*
+- *"Which generation method should we pick, and why?"*
+
+The agent answers in your language. The package it delivers also holds a smaller, read-only
+skill for the product repo, so the agents of the teams who *use* the scale pick steps by the
+rule.
 
 [`llms.txt`](llms.txt) is the entry point for any other agent or LLM: the commands, and the
 documentation in reading order.
@@ -172,7 +181,8 @@ the system contract in both modes.
 ```
 hueladder.html   the studio, built by engine/studio.mjs; open it with a double-click
 index.html       the GitHub Pages entry: opens the studio
-SKILL.md         the agent skill (this repository is the skill)
+SKILL.md         the agent skill (this repository is the skill): asks what you came to do
+use-cases/       one path per use case: create, evolve, exception, audit, understand
 llms.txt         the entry point for agents
 install.sh       links the skill into Claude Code
 THIRD_PARTY_NOTICES.md   what is not MIT (APCA) and the third-party portions
