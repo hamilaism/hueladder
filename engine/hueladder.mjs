@@ -11,7 +11,7 @@ import { buildData } from './lib/build.mjs';
 import { applyNaming, NAMINGS } from './lib/naming.mjs';
 import { parseInput, groupItems, normHex, slug } from './lib/import.mjs';
 import { suggestSystem, suggestNeutral } from './lib/suggest.mjs';
-import { diagnose, applyAction, describe, proposeGrouping } from './lib/diagnose.mjs';
+import { diagnose, applyAction, describe, proposeGrouping, misnamed } from './lib/diagnose.mjs';
 import { compareMethods, compareDark, methodDiff } from './lib/compare.mjs';
 import { contractChecks } from './lib/contract.mjs';
 import { tokenTrees, usageGuide, guideData, migrationTable, cssVariables, tailwindConfig, tailwindTheme } from './lib/outputs.mjs';
@@ -51,6 +51,8 @@ Trois entrées : créer un système, auditer l'existant, comprendre les méthode
                                         le barreau médian de la palette fournie
   diagnose <spec>                       les constats, chacun avec ses actions numérotées
   fix <spec> <constat> <action>         applique une action du diagnostic (numéros 1, 2…)
+  exception <spec> <rampe> <cran> <hex> une couleur imposée à un cran : ce qu'elle coûte à la règle,
+            [--choose <action>]         mesuré, et trois façons de la garder ; --choose écrit la spec
   group <spec> [--write]                le regroupement proposé d'un coup : familles en doublon
                                         fusionnées, couleurs hors famille déplacées
   compare <spec> [--dark] [--bg #hex]   les méthodes, et ce que chacune donnera au contrat
@@ -65,8 +67,8 @@ Trois entrées : créer un système, auditer l'existant, comprendre les méthode
   --json           sortie en données, pour un agent
   --lang fr        textes en français (sinon la langue de la spec, ou l'anglais)
 
-Une commande qui modifie la spec (new, import, suggest --write, fix) l'écrit sur --out, ou
-sur place pour suggest et fix.`;
+Une commande qui modifie la spec (new, import, suggest --write, fix, exception --choose)
+l'écrit sur --out, ou sur place pour suggest, fix et exception.`;
 const HELP_EN = `hueladder — color scales whose step names carry their contrast
 
 Three ways in: create a system, audit what exists, understand the methods.
@@ -94,6 +96,8 @@ Three ways in: create a system, audit what exists, understand the methods.
                                         median ladder of the supplied palette
   diagnose <spec>                       the findings, each with numbered actions
   fix <spec> <finding> <action>         apply one diagnosis action (numbers 1, 2…)
+  exception <spec> <ramp> <step> <hex>  a colour imposed at a step: what it costs the rule, measured,
+            [--choose <action>]         and three ways to keep it; --choose writes the spec
   group <spec> [--write]                the proposed regrouping in one go: duplicate families
                                         merged, off-family colors moved
   compare <spec> [--dark] [--bg #hex]   the methods, and what each one will give the contract
@@ -108,8 +112,8 @@ Three ways in: create a system, audit what exists, understand the methods.
   --json           data output, for an agent
   --lang fr        French texts (otherwise the spec's language, or English)
 
-A command that changes the spec (new, import, suggest --write, fix) writes it to --out, or
-in place for suggest and fix.`;
+A command that changes the spec (new, import, suggest --write, fix, exception --choose) writes
+it to --out, or in place for suggest, fix and exception.`;
 
 const argv = process.argv.slice(2);
 const flag = name => { const i = argv.indexOf('--' + name); return i < 0 ? null : (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : true); };
@@ -126,6 +130,33 @@ const langOf = spec => flag('lang') || (spec && spec.lang) || 'en';
 const built = raw => { const spec = applyNaming(raw); return { spec, data: buildData(spec) }; };
 const emit = (text, out = flag('out')) => { if (out && out !== true) { writeFileSync(resolve(out), text); console.error('→ ' + out); } else process.stdout.write(text.endsWith('\n') ? text : text + '\n'); };
 const saveSpec = (spec, path) => emit(JSON.stringify(spec, null, 2) + '\n', path);
+// un constat en texte ; un cran mal nommé dit en plus ce que coûterait de le garder, et ses trois sorties chiffrées
+const showFinding = (f, d, n) => {
+  console.log(`${n ? n + '. ' : ''}[${f.sev === 'bad' ? '✗' : '!'}] ${d.kind} — ${d.title}\n   ${d.text}`);
+  if (d.costText) {
+    console.log('   ' + d.costText);
+    d.options.forEach((o, k) => console.log(`   (${'abc'[k]}) ${n ? n + '.' : ''}${o.action + 1} — ${o.text}`));
+    console.log('   ' + d.verdict);
+  }
+  d.actions.forEach((a, k) => console.log(`   ${n ? n + '.' : ''}${k + 1} ${a}`));
+};
+// ce qu'une action écrit dans la spec : le littéral (staticTokens), la valeur gardée (ramps[].tuned,
+// coreMethod `tuned`), l'exception acceptée avec son coût mesuré
+const record = (raw, action, res, d) => {
+  raw.ramps = res.ramps;
+  if (res.static) raw.staticTokens = { ...(raw.staticTokens || {}), [res.static.name]: { light: res.static.hex, note: d.staticNote } };
+  if (res.keep) {
+    const r = raw.ramps.find(x => x.name === res.keep.ramp);
+    r.tuned = { ...(r.tuned || {}), [res.keep.step]: res.keep.hex };
+    if (raw.coreMethod !== 'tuned') { raw.tunedBase = raw.coreMethod || 'fusilier'; raw.coreMethod = 'tuned'; }
+  }
+  if (res.accept) {
+    const note = (d.noteFor || {})[action.type] || d.note;
+    raw.accepted = [...(raw.accepted || []), { key: res.accept.key, note, ...(res.keep ? { keep: res.keep } : {}) }];
+    raw.notes = [...(Array.isArray(raw.notes) ? raw.notes : []), note];
+  }
+  if (res.method) { raw.coreMethod = res.method; delete raw.tunedBase; raw.ramps = raw.ramps.map(({ tuned, ...r }) => r); }
+};
 const base = brand => ({ id: slug(brand), brand, naming: 'grid', stepList: NAMINGS.grid.presets.standard.slice(), lang: flag('lang') || 'en', source: 'Hueladder' });
 
 const commands = {
@@ -241,11 +272,7 @@ const commands = {
     const fs = diagnose(data, raw.ramps, { accepted: (raw.accepted || []).map(a => a.key) });
     if (asJson) return emit(JSON.stringify(fs.map(f => ({ ...f, ...describe(f, data, lang) })), null, 2));
     if (!fs.length) return console.log(lang === 'en' ? 'Nothing to report.' : 'Rien à signaler.');
-    fs.forEach((f, i) => {
-      const d = describe(f, data, lang);
-      console.log(`${i + 1}. [${f.sev === 'bad' ? '✗' : '!'}] ${d.kind} — ${d.title}\n   ${d.text}`);
-      d.actions.forEach((a, k) => console.log(`   ${i + 1}.${k + 1} ${a}`));
-    });
+    fs.forEach((f, i) => showFinding(f, describe(f, data, lang), i + 1));
     console.log(lang === 'en' ? '\nhueladder fix <spec> <finding> <action> to apply one.' : '\nhueladder fix <spec> <constat> <action> pour en appliquer une.');
   },
 
@@ -269,16 +296,38 @@ const commands = {
     const fs = diagnose(data, raw.ramps, { accepted: (raw.accepted || []).map(a => a.key) });
     const f = fs[Number(n) - 1], action = f && f.actions[Number(k) - 1];
     if (!action) die(lang === 'fr' ? `pas de constat ${n} ou d'action ${k} — voir hueladder diagnose ${path}` : `no finding ${n} or action ${k} — see hueladder diagnose ${path}`);
-    const res = applyAction(raw.ramps, f, action, data);
-    raw.ramps = res.ramps;
-    if (res.accept) {
-      const note = describe(f, data, lang).note;
-      raw.accepted = [...(raw.accepted || []), { key: res.accept.key, note }];
-      raw.notes = [...(Array.isArray(raw.notes) ? raw.notes : []), note];
-    }
-    if (res.method) { raw.coreMethod = res.method; delete raw.tunedBase; raw.ramps = raw.ramps.map(({ tuned, ...r }) => r); }
-    console.error('✓ ' + describe(f, data, lang).actions[Number(k) - 1]);
+    const d = describe(f, data, lang);
+    record(raw, action, applyAction(raw.ramps, f, action, data), d);
+    console.error('✓ ' + d.actions[Number(k) - 1]);
     saveSpec(raw, flag('out') || path);
+  },
+
+  // une couleur imposée à un cran (« notre orange EST le 500 ») : elle devient l'ancre de ce cran,
+  // et le diagnostic dit ce qu'elle coûte et comment la garder — mêmes actions que fix
+  exception() {
+    const [path, ramp, step, h] = args;
+    const raw = readSpec(path), lang = langOf(raw), hex = normHex(h || '')?.hex, M = (fr, en) => (lang === 'fr' ? fr : en);
+    const r = (raw.ramps || []).find(x => x.name === ramp);
+    if (!r || !hex) die(M(`attendu : hueladder exception <spec> <rampe> <cran> <#hex> — rampes : ${(raw.ramps || []).map(x => x.name).join(', ')}`, `expected: hueladder exception <spec> <ramp> <step> <#hex> — ramps: ${(raw.ramps || []).map(x => x.name).join(', ')}`));
+    if (r.anchors[step] && r.anchors[step] !== hex) console.error(M(`remplace ${ramp}.${step} = ${r.anchors[step]} dans la palette`, `replaces ${ramp}.${step} = ${r.anchors[step]} in the palette`));
+    const trial = { ...raw, ramps: raw.ramps.map(x => (x === r ? { ...x, anchors: { ...x.anchors, [step]: hex } } : x)) };
+    const { data } = built(trial);
+    const a = data.anchorMap.find(x => x.ramp === ramp && x.role === step);
+    if (!a || !a.naturalStep || data.meta.rankOf[data.meta.steps.indexOf(step)] == null) die(M(`« ${step} » n'est pas un cran de la règle — crans : ${data.meta.steps.filter((_, i) => data.meta.rankOf[i] != null).join(', ')}`, `“${step}” is not a step of the rule — steps: ${data.meta.steps.filter((_, i) => data.meta.rankOf[i] != null).join(', ')}`));
+    if (a.naturalStep === step) return console.log(M(`${hex} a le contraste d'un ${step} : rien à plier, il peut s'appeler ${ramp}.${step}.`, `${hex} has the contrast of a ${step}: nothing to bend, it can be named ${ramp}.${step}.`));
+    const f = misnamed(data, trial.ramps, a), d = describe(f, data, lang);
+    const k = flag('choose');
+    if (k && k !== true) {
+      const action = f.actions[Number(k) - 1];
+      if (!action) die(M(`pas d'action ${k} — voir hueladder exception ${path} ${ramp} ${step} ${hex}`, `no action ${k} — see hueladder exception ${path} ${ramp} ${step} ${hex}`));
+      // le littéral laisse la palette telle qu'elle était ; les autres sorties gardent la couleur dans sa rampe
+      record(raw, action, applyAction(action.type === 'static' ? raw.ramps : trial.ramps, f, action, data), d);
+      console.error('✓ ' + d.actions[Number(k) - 1]);
+      return saveSpec(raw, flag('out') || path);
+    }
+    if (asJson) return emit(JSON.stringify({ ...f, ...d }, null, 2));
+    showFinding(f, d, null);
+    console.log(M(`\nhueladder exception ${path} ${ramp} ${step} ${hex} --choose <action> pour en appliquer une.`, `\nhueladder exception ${path} ${ramp} ${step} ${hex} --choose <action> to apply one.`));
   },
 
   compare() {

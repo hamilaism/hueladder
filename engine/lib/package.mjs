@@ -3,7 +3,7 @@
 // dossier (`hueladder export --format package`). Formats et sources : references/benchmark.md (partie livraison).
 
 import { hexToRgb } from './color.mjs';
-import { tokenTrees, usageGuide, guideData, migrationTable, cssVariables, tailwindConfig, tailwindTheme } from './outputs.mjs';
+import { tokenTrees, usageGuide, guideData, migrationTable, cssVariables, tailwindConfig, tailwindTheme, keptOf } from './outputs.mjs';
 import { decisionFor, decisionMarkdown } from './audit.mjs';
 import { datavizCss } from './dataviz.mjs';
 import { gradientOutputs } from './gradient.mjs';
@@ -31,7 +31,7 @@ export function packageFiles(spec, data, { lang = spec.lang || 'en', specJson = 
   const files = [];
   const add = (p, c) => files.push([`${id}-colors/${p}`, c]);
 
-  const rd = readme({ id, brand: spec.brand, dark, audit, fr, variants: !!light.variantTokens, cvd: !!(data.cvd && data.cvd.length) });
+  const rd = readme({ id, brand: spec.brand, dark, audit, fr, variants: !!light.variantTokens, cvd: !!(data.cvd && data.cvd.length), kept: keptOf(spec, data) });
   add('README.md', spec.caveat ? rd.replace('\n', `\n\n> **${fr ? 'À lire avant les chiffres' : 'Read before the numbers'}** — ${spec.caveat}\n`) : rd);
   add(`${id}.hueladder.json`, json(specJson));
 
@@ -92,7 +92,7 @@ export function packageFiles(spec, data, { lang = spec.lang || 'en', specJson = 
   return files;
 }
 
-function readme({ id, brand, dark, audit, fr, variants, cvd }) {
+function readme({ id, brand, dark, audit, fr, variants, cvd, kept }) {
   const T = (a, b) => (fr ? a : b);
   return [
     `# ${brand} — ${T('couleurs', 'colours')}`, '',
@@ -116,6 +116,11 @@ function readme({ id, brand, dark, audit, fr, variants, cvd }) {
     T('`ai/color-guide.md` explique la règle et le rôle de chaque cran ; `ai/palette.json` donne les mêmes informations en données. À joindre au contexte d\'un agent qui produit des interfaces.',
       '`ai/color-guide.md` explains the rule and each step\'s role; `ai/palette.json` holds the same as data. Add both to the context of an agent that builds interfaces.'), '',
     ...(cvd ? [`## ${T('Modes daltoniens', 'Colour-blind modes')}`, '', T('Les fichiers `*-protan-deutan` et `*-tritan` gardent la luminance de chaque couleur : contrastes et règle du nom identiques ; seules les teintes des couleurs de statut tournent pour rester distinguables.', 'The `*-protan-deutan` and `*-tritan` files keep every colour\'s luminance: contrasts and the naming rule are identical; only status hues turn to stay distinguishable.'), ''] : []),
+    // un cran gardé hors de la règle se dit dès la première page : la règle ne vaut pas pour lui
+    ...(kept.length ? [`## ${T('Exceptions à la règle', 'Exceptions to the rule')}`, '',
+      ...kept.map(k => `- \`${k.ramp}.${k.step}\` = \`${k.hex}\` — ${k.modes.map(m => T(`${m.mode === 'dark' ? 'sombre' : 'clair'} : ${m.contrast.toFixed(2).replace('.', ',')}:1 sur ${m.background}, le contraste d'un ${m.natural} ; ${m.pairs.length} paire(s) sous leur seuil, ${m.crossings.length} seuil(s) autrement que les autres nuanciers, ${m.order.length} voisin(s) hors d'ordre`,
+        `${m.mode}: ${m.contrast.toFixed(2)}:1 on ${m.background}, the contrast of a ${m.natural}; ${m.pairs.length} pair(s) below their threshold, ${m.crossings.length} threshold(s) unlike the other ramps, ${m.order.length} neighbour(s) out of order`)).join(' — ')}.`),
+      '', T('Le détail, et ce qu\'il faut prendre à la place : `ai/color-guide.md`, « Exceptions à la règle ».', 'The detail, and what to use instead: `ai/color-guide.md`, “Exceptions to the rule”.'), ''] : []),
     ...(audit ? [`## ${T('Migration', 'Migration')}`, '', T('`migration.md` : chaque couleur d\'aujourd\'hui, ce qu\'elle devient, de combien elle bouge. `decision.md` : garder ou régénérer, en trois minutes de lecture.', '`migration.md`: each current colour, what it becomes, how far it moves. `decision.md`: keep or regenerate, a three-minute read.'), ''] : []),
   ].join('\n');
 }

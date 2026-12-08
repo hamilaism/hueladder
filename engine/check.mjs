@@ -24,7 +24,7 @@ function step(title) { console.log(`\n\x1b[1m${title}\x1b[0m`); }
 
 // ---------------------------------------------------------------- 1. colorimétrie
 step('1 · Colorimétrie — vecteurs de test publiés');
-for (const mod of ['deltae', 'apca', 'cam16', 'leonardo', 'colorshades', 'tune', 'analysis', 'crans', 'naming', 'dark']) {
+for (const mod of ['deltae', 'apca', 'cam16', 'leonardo', 'colorshades', 'tune', 'analysis', 'crans', 'naming', 'dark', 'diagnose']) {
   try {
     execFileSync('node', [join(HERE, 'lib', `${mod}.test.mjs`)], { stdio: 'pipe' });
     ok(`lib/${mod}.test.mjs`);
@@ -286,6 +286,13 @@ step('3 ter · hueladder.mjs — les gestes du studio, pour un agent');
       o.accepted?.length === 1 && o.notes?.length === 1 && after.length === old.length - 1
         ? ok('import + fix : l\'exception acceptée est gardée dans la spec, avec sa note, et ne revient pas') : ko('fix accept');
     } else ko('import', 'aucun cran mal nommé trouvé sur une palette aux noms faux');
+    // une couleur imposée à un cran : son coût, trois sorties, et « coût accepté » écrit la spec et le guide
+    const xc = JSON.parse(hueladder('exception', 'acme.json', 'acme', '500', '#ff5a00', '--json'));
+    hueladder('exception', 'acme.json', 'acme', '500', '#ff5a00', '--choose', String(xc.options[2].action + 1), '--out', 'kept.json');
+    const kj = JSON.parse(readFileSync(join(dir, 'kept.json'), 'utf8'));
+    xc.options.length === 3 && xc.cost.modes[0].pairs.length > 0 && kj.coreMethod === 'tuned' && kj.ramps[0].tuned['500'] === '#ff5a00' && kj.accepted[0].keep
+      && /## Exceptions to the rule/.test(hueladder('export', 'kept.json', '--format', 'guide'))
+      ? ok('exception : coût mesuré dans les deux modes, trois sorties, « coût accepté » posé au cran et dit dans le guide') : ko('exception', JSON.stringify(ex.actions));
     const cmp = JSON.parse(hueladder('compare', 'acme.json', '--json'));
     cmp[0].method === 'fusilier' ? ok('compare : Fusilier d\'abord (le défaut), ' + cmp.filter(r => r.holds).length + ' méthode(s) tiennent le contrat') : ko('compare', cmp[0].method);
     const df = JSON.parse(hueladder('compare', 'acme.json', '--methods', 'leonardo,leonardoAdapted,apca,oklch', '--json'));

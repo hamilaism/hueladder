@@ -983,7 +983,9 @@ function decodeState(str) {
  * profil d'éclat sombre, pour montrer ce que l'autre choix aurait donné.
  */
 function specOf({ tuned = true, method = state.method, profile = state.dark.profile } = {}) {
-  const hasTuning = tuned && Object.keys(state.tuned).length > 0;
+  // une couleur gardée sciemment à son cran (diagnostic, « coût accepté ») passe par-dessus les réglages
+  const kept = state.accepted.filter(a => a.keep), tunedOf = name => ({ ...(state.tuned[name] || {}), ...Object.fromEntries(kept.filter(a => a.keep.ramp === name).map(a => [a.keep.step, a.keep.hex])) });
+  const hasTuning = tuned && (Object.keys(state.tuned).length > 0 || kept.length > 0);
   const spec = {
     id: slug(state.brand), brand: state.brand, naming: state.naming, stepList: state.stepList, lang,
     ...(state.caveat ? { caveat: state.caveat } : {}),
@@ -1005,7 +1007,7 @@ function specOf({ tuned = true, method = state.method, profile = state.dark.prof
       if (r.seed) out.seed = r.seed;
       if (r.method) out.method = r.method;
       ['primitives', 'lightChroma'].forEach(k => { if (r[k] !== undefined) out[k] = r[k]; });
-      if (hasTuning && state.tuned[r.name]) out.tuned = state.tuned[r.name];
+      if (hasTuning && Object.keys(tunedOf(r.name)).length) out.tuned = tunedOf(r.name);
       return out;
     }),
   };
@@ -1505,11 +1507,15 @@ function findings(data) {
   const { diagnose, applyAction, describe } = __lib.diagnose;
   return diagnose(data, state.ramps, { accepted: state.accepted.map(a => a.key) }).map(f => {
     const d = describe(f, data, lang);
-    return { sev: f.sev, kind: d.kind, title: d.title, text: esc(d.text), swatches: f.swatches, weight: f.weight,
+    // un cran mal nommé : ce que coûterait de le garder, puis ses trois sorties chiffrées, avant les boutons
+    const more = d.costText ? '<p class="muted">' + esc(d.costText) + '</p><ol type="a">' + d.options.map(o => '<li>' + esc(o.text) + '</li>').join('') + '</ol><p>' + esc(d.verdict) + '</p>' : '';
+    return { sev: f.sev, kind: d.kind, title: d.title, text: esc(d.text), more, swatches: f.swatches, weight: f.weight,
       acts: f.actions.map((a, i) => ({ label: d.actions[i], run: () => {
         const res = applyAction(state.ramps, f, a, data);
         state.ramps = res.ramps;
-        if (res.accept) accept(res.accept.key, d.note);
+        // le littéral rejoint les couleurs littérales de la spec ; la couleur gardée vit dans l'exception acceptée (specOf la pose au cran)
+        if (res.static) state.keep = { ...(state.keep || {}), staticTokens: { ...((state.keep || {}).staticTokens || {}), [res.static.name]: { light: res.static.hex, note: d.staticNote } } };
+        if (res.accept) accept(res.accept.key, (d.noteFor || {})[a.type] || d.note, res.keep);
         if (res.method) { if (state.method !== res.method) { state.method = res.method; clearTuning(); } state.step = 2; }
       } })) };
   });
@@ -1519,8 +1525,8 @@ function findings(data) {
 let ACTS = [];
 const stateRamp = name => state.ramps.find(r => r.name === name);
 const isAccepted = key => state.accepted.some(a => a.key === key);
-const accept = (key, note) => { if (!isAccepted(key)) state.accepted.push({ key, note }); };
-const findingCard = f => `<div class="finding ${f.sev}"><span class="kind">${f.kind}</span><h3>${esc(f.title)}</h3><p>${f.text}</p>
+const accept = (key, note, keep) => { if (!isAccepted(key)) state.accepted.push({ key, note, ...(keep ? { keep } : {}) }); };
+const findingCard = f => `<div class="finding ${f.sev}"><span class="kind">${f.kind}</span><h3>${esc(f.title)}</h3><p>${f.text}</p>${f.more || ''}
   ${f.swatches ? '<div class="chips">' + f.swatches.map(h => '<span class="mono" style="font-size:12px"><span class="dot" style="background:' + h + '"></span>' + h + '</span>').join('') + '</div>' : ''}
   ${f.acts && f.acts.length ? '<div class="row">' + f.acts.map(a => '<button class="act-btn" data-act="' + (ACTS.push(a) - 1) + '">' + esc(a.label) + '</button>').join('') + '</div>' : ''}
   ${f.html || ''}</div>`;

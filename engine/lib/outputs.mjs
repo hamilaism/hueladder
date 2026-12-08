@@ -4,6 +4,7 @@
 import { relativeLuminance, contrast } from './color.mjs';
 import { ruleWords } from './naming.mjs';
 import { maxChromaAtLuminance } from './tune.mjs';
+import { keepCost, keepText } from './diagnose.mjs';
 
 export const GAMUT_HUE_STEPS = 72;   // frontière du gamut échantillonnée tous les 5°
 
@@ -109,7 +110,7 @@ const WORDS = {
     surface: 'Fond, surface', subtle: 'Fond d\'état, séparateur', decorative: 'Bordure décorative, jamais de texte',
     graphic: 'Icône, bordure de champ, graphique (3:1)', text: 'Texte, lien, bouton plein (AA)', strong: 'Texte principal, titre (AAA)',
     on: 'sur le fond', aa: 'Texte AA avec', ui: 'Élément 3:1 avec', none: 'aucun cran',
-    pinned: 'Valeur imposée par la spec (épinglée)', oob: 'Contraste hors budget sur ce fond — ramené au blanc pur',
+    pinned: 'Valeur imposée par la spec (épinglée)', kept: n => `Gardé hors de la règle, sciemment : le contraste d'un ${n} ; les paires qu'il casse sont dans le guide`, oob: 'Contraste hors budget sur ce fond — ramené au blanc pur',
     clamped: c => `Chroma réduite par le gamut à cette luminance (plafond ${c})`, gain: g => `Éclat porté à ×${g} du mode clair`,
     seed: (h, src) => `Cran d'ancrage — dérivé de ${h}${src ? ` (${src})` : ''}`, synth: 'Cran d\'ancrage — seed synthétique (aucune couleur fournie à ce rang)',
     replaces: (r, h, d) => `Remplace « ${r} » ${h} (ΔE2000 ${d})`,
@@ -118,13 +119,21 @@ const WORDS = {
     surface: 'Background, surface', subtle: 'State background, divider', decorative: 'Decorative border, never text',
     graphic: 'Icon, input border, chart (3:1)', text: 'Text, link, solid button (AA)', strong: 'Primary text, heading (AAA)',
     on: 'on background', aa: 'AA text with', ui: '3:1 element with', none: 'no step',
-    pinned: 'Value imposed by the spec (pinned)', oob: 'Contrast beyond this background\'s budget — clamped to pure white',
+    pinned: 'Value imposed by the spec (pinned)', kept: n => `Kept off the rule on purpose: the contrast of a ${n}; the pairs it breaks are in the colour guide`, oob: 'Contrast beyond this background\'s budget — clamped to pure white',
     clamped: c => `Chroma reduced by the gamut at this lightness (ceiling ${c})`, gain: g => `Vividness raised to ×${g} of light mode`,
     seed: (h, src) => `Anchor step — derived from ${h}${src ? ` (${src})` : ''}`, synth: 'Anchor step — synthetic seed (no colour provided at this rank)',
     replaces: (r, h, d) => `Replaces « ${r} » ${h} (ΔE2000 ${d})`,
   },
 };
 const r2 = x => Math.round(x * 100) / 100;
+
+/**
+ * Les crans gardés hors de la règle, sciemment (`accepted[].keep`, écrit par `fix … keep`) :
+ * mesurés sur ce qui part. Une exception dont la valeur n'est plus celle livrée n'est plus dite.
+ */
+export const keptOf = (spec, data) => (spec.accepted || []).filter(a => a.keep).map(a => keepCost(data, a.keep)).filter(c => c && c.kept);
+// le nuancier qui sert de référence au tableau des crans : la marque, sauf si elle porte une exception
+const refOf = (real, kept) => { const p = real.filter(r => !kept.some(k => k.ramp === r.name)); const q = p.length ? p : real; return q.find(r => r.kind === 'brand') || q[0]; };
 
 /** Une liste de crans, contractée en plages dans l'ordre de l'échelle : « 50–200, 900 ». */
 function ranges(order, list) {
@@ -176,6 +185,7 @@ export function tokenTrees(spec, data, mode, { lang = spec.lang || 'en' } = {}) 
   // travail, elles n'ont rien à faire dans la collection de primitives qui part en production.
   const variantTokens = { [root + suffix]: { color: {} } };
   const emitted = data.meta.steps.filter(st => !spec.emitSteps || spec.emitSteps.includes(st));
+  const kept = keptOf(spec, data);
 
   for (const ramp of data.ramps) {
     const full = mode === 'dark' ? ramp.darkColors[core] : ramp.colors[core];
@@ -194,6 +204,8 @@ export function tokenTrees(spec, data, mode, { lang = spec.lang || 'en' } = {}) 
         `${W.ui} : ${facts.uiWith.length ? ranges(data.meta.steps, facts.uiWith) : W.none}.`.replace(' :', lang === 'fr' ? ' :' : ':'),
       ];
       const ext = { ...facts };
+      const ex = kept.find(k => k.ramp === ramp.name && k.step === step)?.modes.find(m => m.mode === mode);
+      if (ex) { lines.push(W.kept(ex.natural) + '.'); ext.exception = { natural: ex.natural, pairs: ex.pairs.length, crossings: ex.crossings.length, order: ex.order.length }; }
       if (mode === 'dark') {
         const d = detail[i];
         // Ce qui a coûté quelque chose se dit dans le token, pas dans un rapport annexe :
@@ -247,7 +259,8 @@ export function usageGuide(spec, data, { lang = spec.lang || 'en' } = {}) {
   };
   const rules = data.rules;
   const RW = ruleWords(rules, fr ? 'fr' : 'en');
-  const ref = real.find(r => r.kind === 'brand') || real[0];
+  const kept = keptOf(spec, data);
+  const ref = refOf(real, kept);
   const neutral = real.find(r => r.kind === 'neutral');
   const fmt = x => (fr ? x.toFixed(2).replace('.', ',') : x.toFixed(2));
 
@@ -273,8 +286,8 @@ export function usageGuide(spec, data, { lang = spec.lang || 'en' } = {}) {
 
   L.push(`## ${T('La règle', 'The rule')}`, '');
   L.push(T(
-    `Le nom d'un cran porte son contraste. Deux crans séparés de **${RW.aa}** passent AA (4,5:1, texte), de **${RW.ui}** le seuil des éléments d'interface (3:1), de **${RW.aaa}** AAA (7:1)${rules.grain ? ' — l\'écart se lit directement entre les noms' : ''}. La règle vaut pour **tous les nuanciers**, et deux nuanciers sont interchangeables à cran égal : un texte \`${neutral ? neutral.name : ref.name}.900\` sur \`${ref.name}.100\` se juge comme sur \`${neutral ? neutral.name : ref.name}.100\`.`,
-    `A step's name carries its contrast. Two steps **${RW.aa}** apart pass AA (4.5:1, text), **${RW.ui}** the UI-component threshold (3:1), **${RW.aaa}** AAA (7:1)${rules.grain ? ' — the gap reads directly between names' : ''}. The rule holds for **every ramp**, and ramps are interchangeable at equal step: \`${neutral ? neutral.name : ref.name}.900\` text on \`${ref.name}.100\` behaves like it does on \`${neutral ? neutral.name : ref.name}.100\`.`), '');
+    `Le nom d'un cran porte son contraste. Deux crans séparés de **${RW.aa}** passent AA (4,5:1, texte), de **${RW.ui}** le seuil des éléments d'interface (3:1), de **${RW.aaa}** AAA (7:1)${rules.grain ? ' — l\'écart se lit directement entre les noms' : ''}. La règle vaut pour **${kept.length ? `tous les nuanciers, sauf ${kept.length > 1 ? `les ${kept.length} crans gardés` : 'le cran gardé'} sciemment hors de la règle (plus bas)` : 'tous les nuanciers'}**, et deux nuanciers sont interchangeables à cran égal : un texte \`${neutral ? neutral.name : ref.name}.900\` sur \`${ref.name}.100\` se juge comme sur \`${neutral ? neutral.name : ref.name}.100\`.`,
+    `A step's name carries its contrast. Two steps **${RW.aa}** apart pass AA (4.5:1, text), **${RW.ui}** the UI-component threshold (3:1), **${RW.aaa}** AAA (7:1)${rules.grain ? ' — the gap reads directly between names' : ''}. The rule holds for **${kept.length ? `every ramp, except the ${kept.length > 1 ? `${kept.length} steps` : 'step'} kept off the rule on purpose (below)` : 'every ramp'}**, and ramps are interchangeable at equal step: \`${neutral ? neutral.name : ref.name}.900\` text on \`${ref.name}.100\` behaves like it does on \`${neutral ? neutral.name : ref.name}.100\`.`), '');
   if (dark && (dark.method || 'mirror-wcag') === 'mirror-wcag') L.push(T(
     `En mode sombre, **les noms ne changent pas** : chaque cran garde, face au fond sombre, le contraste qu'il a en clair face au blanc, et les règles du nom (N rangs ⇒ seuil) tiennent dans les deux modes. Une paire tout juste au seuil (à 0,01 près) peut basculer d'un mode à l'autre : pour une garantie, raisonner en écart de rangs, pas en paire limite. On change de fichier de valeurs, jamais de token.`,
     `In dark mode, **names do not change**: each step keeps, against the dark background, the contrast it has against white in light mode, and the naming rules (N ranks ⇒ threshold) hold in both modes. A pair right at the threshold (within 0.01) can tip over from one mode to the other: for a guarantee, reason in rank distance, not in borderline pairs. Swap the value file, never the token.`), '');
@@ -288,6 +301,13 @@ export function usageGuide(spec, data, { lang = spec.lang || 'en' } = {}) {
   else if (rules.grain) L.push(T('Le nom de chaque cran fixe son contraste : on peut ajouter un cran à tout nom valide sans qu\'aucun autre ne bouge, et la règle vaut pour lui aussi.', 'Each step\'s name sets its contrast: a step can be added at any valid name without any other moving, and the rule covers it too.'), '');
   else L.push(T('Les crans sont répartis régulièrement dans l\'ordre de la liste : en ajouter ou en retirer répartit à nouveau tous les autres.', 'Steps are spread evenly in list order: adding or removing one spreads all the others again.'), '');
 
+  if (kept.length) {
+    L.push(`## ${T('Exceptions à la règle', 'Exceptions to the rule')}`, '');
+    L.push(T('Ces crans gardent une couleur imposée, sciemment. Ce qu\'ils cassent est mesuré sur les valeurs livrées, et ce qu\'il faut prendre à la place est dit : pour ces crans, lire ces lignes plutôt que la règle.',
+      'These steps keep an imposed colour, on purpose. What they break is measured on the delivered values, with what to use instead: for these steps, read these lines rather than the rule.'), '');
+    for (const k of kept) L.push(`- \`${k.ramp}.${k.step}\` = \`${k.hex}\` — ${keepText(k, data, fr ? 'fr' : 'en')}`);
+    L.push('');
+  }
   L.push(`## ${T('Le rôle de chaque cran', 'What each step is for')}`, '');
   L.push(T(`Contrastes mesurés sur \`${ref.name}\` ; les autres nuanciers tiennent les mêmes à moins de 2 % près.`, `Contrasts measured on \`${ref.name}\`; other ramps match within 2%.`), '');
   L.push(`| ${T('Cran', 'Step')} | ${T('Usage', 'Use')} | ${T('sur blanc', 'on white')} |${dark ? ` ${T('sombre, sur', 'dark, on')} ${dark.background} |` : ''} ${T('Texte AA avec', 'AA text with')} |`);
@@ -317,9 +337,12 @@ export function usageGuide(spec, data, { lang = spec.lang || 'en' } = {}) {
     'Do not create new colours: if a need is not covered, flag it.',
   ]) L.push(`- ${line}`);
   L.push('');
-  if ((spec.notes || []).length) {
+  // une exception gardée se lit plus haut, avec ses chiffres du jour ; sa note ne se répète pas
+  const keptNotes = new Set((spec.accepted || []).filter(a => a.keep).map(a => a.note));
+  const notes = (Array.isArray(spec.notes) ? spec.notes : []).filter(n => !keptNotes.has(n));
+  if (notes.length) {
     L.push(`## ${T('Exceptions documentées', 'Documented exceptions')}`, '');
-    for (const n of spec.notes) L.push(`- ${n}`);
+    for (const n of notes) L.push(`- ${n}`);
     L.push('');
   }
 
@@ -339,7 +362,8 @@ export function guideData(spec, data) {
     const src = mode === 'dark' ? r.darkColors[core] : r.colors[core];
     return steps.map(st => src[data.meta.steps.indexOf(st)]);
   };
-  const ref = real.find(r => r.kind === 'brand') || real[0];
+  const kept = keptOf(spec, data);
+  const ref = refOf(real, kept);
   const RL = scaleOf(ref, 'light');
   return {
     system: spec.brand, generator: 'Hueladder', method: core,
@@ -355,6 +379,8 @@ export function guideData(spec, data) {
     // pour un agent qui dessine des graphiques : les séries à prendre, dans l'ordre, en alias de crans
     ...(data.dataviz ? { dataviz: { categorical: data.dataviz.categorical.map(c => ({ family: c.family, step: c.step, other: !!c.other })), secondEncodingFrom: data.dataviz.secondEncodingFrom,
       sequential: data.dataviz.sequential.map(c => ({ family: c.family, step: c.step })), diverging: data.dataviz.diverging.map(c => ({ family: c.family, step: c.step })) } } : {}),
+    // les crans gardés hors de la règle, et ce qu'ils cassent, mode par mode
+    ...(kept.length ? { exceptions: kept.map(({ kept: _, ends, ...k }) => k) } : {}),
     ...(data.cvd ? { colourBlindModes: data.cvd.map(m => ({ mode: m.key, hueShift: m.shift, minDistance: { before: m.before, after: m.after } })) } : {}),
   };
 }
