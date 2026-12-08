@@ -115,9 +115,9 @@ chaque paire se vérifie teinte par teinte. Il se montre bien en réunion.
 Le graphique **4 · Dérive de la teinte** est celui qui parle aux designers : il montre les
 jaunes qui brunissent et les bleus qui virent quand on éclaircit dans le mauvais espace.
 
-## Les trois positions défendables
+## Les positions défendables
 
-L'artefact n'impose pas une réponse. Il rend trois positions argumentables :
+L'artefact n'impose pas une réponse. Il rend quatre positions argumentables :
 
 **Tout régénérer** (`fusilier`, `oklch`, `hct`…) — à cran égal, le contraste devient le
 même (ou presque, selon la méthode) d'une teinte à l'autre ; avec Fusilier, il se lit dans
@@ -131,6 +131,25 @@ Défendable quand la marque est intouchable ou quand le DS est jeune et l'adhés
 
 **Prendre une palette du commerce** (`tailwind`) — robuste, éprouvée, zéro effort. Prix :
 on abandonne les couleurs de marque. Défendable pour les neutres, rarement pour la marque.
+
+**Corriger ce qui est livré** (`corrected`) — chaque token qui tient déjà son cran est gardé,
+les autres sont amenés au contraste de leur cran en gardant leur teinte. Le contrat tient,
+et c'est la position qui change le moins de tokens : chaque token changé est une migration
+dans le code et dans Figma. Prix : les intervalles réguliers d'une régénération complète, et la
+teinte de chaque cran reste celle de la palette. Défendable quand la palette est en production
+et que la décision se prend au nombre de tokens à migrer.
+
+### Lire le coût de migration
+
+Depuis une palette importée, `compare` donne pour chaque méthode, et pour la palette corrigée
+à part : les tokens **gardés** (ΔE2000 sous 1 à leur propre nom, comme « inchangée » dans la
+table de migration), les tokens changés, le ΔE moyen et le pire. La lecture se fait **au nom
+du token** (le cran que l'équipe appelle ainsi), pas au cran où son contraste le pose : c'est
+le nom que le code référence. La colonne ΔE historique, elle, compare là où le contraste pose
+chaque couleur ; les deux diffèrent dès qu'un token est mal nommé. Présenter les chiffres
+d'abord, une décision à la fois : combien de tokens bougent, avec quelle méthode, et si le
+contrat tient. Un 0 « gardé » sur toutes les méthodes dit que la palette n'a jamais suivi de
+règle de contraste : la palette corrigée reste celle qui la déforme le moins (ΔE moyen).
 
 Une position intermédiaire est légitime : régénérer les nuanciers système (où
 l'accessibilité prime) et conserver les couleurs de marque (où l'identité prime). Le format

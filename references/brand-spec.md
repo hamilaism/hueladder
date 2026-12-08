@@ -19,8 +19,9 @@ Un fichier JSON dans `brands/`. Point de départ : `brands/_template.json` (il b
 | `subtitle` | non | phrase de contexte sous le titre, HTML simple accepté |
 | `source` | non | d'où viennent les couleurs |
 | `accent` | non | couleur d'accent de l'artefact. Défaut `#2f5bd3`. Y mettre la couleur de la marque |
-| `coreMethod` | non | méthode alimentant les tokens. Défaut `fusilier` (le Fusilier adapté ; `colorshades` pour l'original, color-shades au hex près) ; `tuned` pour livrer les valeurs réglées (`ramps[].tuned`) |
+| `coreMethod` | non | méthode alimentant les tokens. Défaut `fusilier` (le Fusilier adapté ; `colorshades` pour l'original, color-shades au hex près) ; `tuned` pour livrer les valeurs réglées (`ramps[].tuned`) ; `corrected` pour livrer la palette importée, corrigée (voir plus bas). `hueladder compare <spec> --write <méthode>` l'écrit |
 | `tunedBase` | non | méthode sur laquelle les réglages ont été faits. Défaut `fusilier` |
+| `correctedBase` | non | méthode qui remplit les crans sans token de la palette corrigée. Défaut `fusilier` |
 | `pinDefault` | non | `true` (défaut) : la couleur `defaultRole` est posée sur `seedStep`. `false` : elle prend son rang naturel — à mettre quand la marque fournit une palette complète |
 | `hueVariants` | non | déclinaisons de teinte à explorer (voir plus bas) |
 | `defaultRole` | non | nom du rôle épinglé sur `seedStep`. Défaut `default` |
@@ -176,6 +177,31 @@ mais c'est un 200 ».
 En cas de collision (deux couleurs qui méritent le même rang), la moins bien ajustée glisse
 d'un cran, et l'ordre de clarté est toujours préservé — une couleur plus claire ne peut
 jamais se retrouver à un rang plus foncé qu'une couleur plus sombre.
+
+### corrected — la palette livrée, corrigée
+
+Avec une palette importée (`pinDefault: false`) ou `coreMethod: "corrected"`, le moteur calcule
+aussi la palette de l'équipe corrigée. Ce n'est pas une méthode de génération : `compare` la
+juge à part, sous les douze méthodes. Cran par cran, elle lit le token **qui porte ce nom**
+(le nom est ce que le code et Figma référencent ; un nom de rôle comme `default` est lu au cran
+où son contraste le pose) :
+
+- il est **gardé tel quel** s'il tient déjà le contrat du cran : il franchit les mêmes seuils du
+  contrat (`contract.thresholds`, sur `lightBackground`) que la cible, et son contraste est à
+  moins de 1 % de la cible, face au blanc comme face au noir (la tolérance de `verifyTuning`,
+  `lib/tune.mjs`, celle que suppose `RULE_MARGIN`) ;
+- sinon il est **amené à la luminance du cran**, teinte et chroma OKLCH gardées
+  (`solveAtLuminance` réduit la chroma si le gamut l'exige) ;
+- un cran **sans token** vient de `correctedBase` (le Fusilier adapté par défaut).
+
+Le contrat du mode clair tient donc par construction (seuils, règle du nom, dispersion,
+monotonie). La dérive de teinte, elle, est celle de la palette : la correction ne touche pas
+aux teintes. Le mode sombre se dérive de la palette corrigée comme de toute méthode core.
+L'éclat vif (`lightChroma`) ne s'y applique pas : il changerait les tokens gardés.
+
+Un token tombé d'un cran hex hors de la tolérance (la bissection de Fusilier rate parfois sa
+cible de 1,05 %) est déplacé d'un bit : ΔE sous 1, compté « gardé » dans les chiffres de
+migration. Corriger une palette corrigée ne change plus rien.
 
 ### Nuancier sans couleur par défaut
 

@@ -271,13 +271,14 @@
   .toast.on { opacity: 1; }
   /* résumé des méthodes : la liste où l'on choisit */
   .briefs { display: grid; gap: 4px; }
-  .brief { display: grid; grid-template-columns: minmax(180px, 1.2fr) minmax(0, 1.6fr) 150px 70px; gap: 14px; align-items: center; text-align: left;
+  .brief { display: grid; grid-template-columns: minmax(180px, 1.2fr) minmax(0, 1.6fr) 150px 92px; gap: 14px; align-items: center; text-align: left;
            border: 1px solid var(--line); border-radius: 9px; padding: 8px 12px; background: var(--paper); }
   .brief.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
   .brief .bn b { font-size: 14px; } .brief .bn small { display: block; font-size: 12px; color: var(--muted); font-weight: 400; line-height: 1.35; }
   .brief .br .ramp .sw { height: 18px; padding: 0; } .brief .br .ramp .sw span, .brief .br .ramp .sw small { display: none; }
   .brief .bv { font: 600 12.5px/1.2 var(--mono); } .brief .bv.ok { color: var(--ok); } .brief .bv.bad { color: var(--bad); }
-  .brief .bd { font: 500 12.5px/1 var(--mono); color: var(--muted); text-align: right; }
+  .brief .bd { font: 500 12.5px/1 var(--mono); color: var(--muted); text-align: right; } .brief .bd small { display: block; margin-top: 5px; }
+  .corr { display: grid; gap: 4px; margin-top: 12px; }
   @media (max-width: 760px) { .brief { grid-template-columns: 1fr 1fr; } .brief .bn, .brief .br { grid-column: 1 / -1; } }
   details.panel > summary { cursor: pointer; list-style: revert; }
   .thesis { font-size: 16px; font-weight: 600; max-width: 72ch; }
@@ -632,6 +633,455 @@ function lerpHue(from, to, t) {
 const lerp = (a, b, t) => a + (b - a) * t;
 
 return { hexToRgb, rgbToHex, srgbToLinear, linearToSrgb, rgbToLinear, linearToRgb, inGamut, linearToOklab, oklabToLinear, labToLch, lchToLab, hexToOklch, clipChromaOk, oklchToHex, rgbToHsl, hslToRgb, hexToHsl, hslToHex, linearToXyz, xyzToLinear, xyzToLab, labToXyz, hexToLab, labToHex, hexToLstar, inGamutLab, clipChromaLab, relativeLuminance, contrast, WHITE, BLACK, contrastVsWhite, contrastVsBlack, contrastY, contrastVsBackgroundY, fmtRatio, readableOn, bisectLightness, hueDelta, lerpHue, lerp };
+})();
+__lib["tune"] = (function () {
+// Édition à luminance verrouillée.
+//
+// Le contraste d'une couleur face au blanc et face au noir ne dépend que de sa luminance
+// relative Y — et les deux sont liés : C_blanc × C_noir = 21, toujours. Verrouiller « le
+// contraste » revient donc à verrouiller un seul nombre, Y, et il reste deux degrés de
+// liberté entièrement libres : la teinte et la chroma.
+//
+// C'est tout le principe de ce module : on choisit H et C, on résout L.
+
+const {
+  hexToOklch, oklchToHex, clipChromaOk, relativeLuminance,
+  bisectLightness, lerp, hueDelta,
+} = __lib["color"];
+
+/** Y ↔ contrastes. Une seule grandeur, deux lectures. */
+const luminanceToContrasts = Y => ({
+  vsBlack: (Y + 0.05) / 0.05,
+  vsWhite: 1.05 / (Y + 0.05),
+});
+
+/** Y visé par un contraste donné face au noir (l'inverse de la relation ci-dessus). */
+const luminanceForContrastVsBlack = c => c * 0.05 - 0.05;
+
+/**
+ * Y visé par un contraste donné face à un fond quelconque.
+ *
+ * Le 0,05 de la formule WCAG n'est pas une constante du fond, c'est le terme de voile
+ * (flare) ajouté aux deux luminances. Le fond n'entre donc dans le calcul que par son
+ * propre Y + 0,05 — d'où la généralisation directe de la fonction ci-dessus, dont le noir
+ * pur (Y = 0) n'est que le cas particulier.
+ */
+const luminanceForContrastVsBackground = (c, bgHex) =>
+  c * (relativeLuminance(bgHex) + 0.05) - 0.05;
+
+/**
+ * Contraste maximal qu'un fond peut porter : celui du blanc pur posé dessus.
+ *
+ * Face au noir pur il vaut 21, et c'est de là que vient tout le vocabulaire des shades.
+ * Face à un fond sombre mais non noir il est strictement plus petit — 19,41 sur `#0e0d0d`
+ * — et c'est une limite dure : aucune couleur sRGB ne dépassera ce chiffre sur ce fond.
+ * C'est ce qui rend le haut d'une rampe sombre structurellement plus resserré que le bas
+ * d'une rampe claire, et c'est à vérifier **avant** de poser un barreau de cibles.
+ */
+const contrastBudget = bgHex => 1.05 / (relativeLuminance(bgHex) + 0.05);
+
+/**
+ * Le barreau de luminance du mode sombre, déduit de celui du mode clair par **égalité de
+ * contraste**.
+ *
+ * C'est la seule dérivation qui garantit qu'un échelon porte le même sens dans les deux
+ * modes : si `500` vaut 4,59 sur le blanc en clair, il doit valoir 4,59 sur le fond sombre
+ * en sombre — le seuil AA tombe alors au même cran des deux côtés, et une règle de design
+ * system écrite une fois reste vraie une fois le thème inversé.
+ *
+ *     Y_sombre = C_clair × (Y_fond + 0,05) − 0,05,  avec C_clair = 1,05 / (Y_clair + 0,05)
+ *
+ * Le barreau reste **aligné sur les index** : l'entrée i du barreau clair donne l'entrée i
+ * du barreau sombre. C'est bien une rampe inversée en clarté, mais ce n'est pas un miroir
+ * d'index — inverser l'ordre des crans donnerait des contrastes faux, l'amplitude des deux
+ * modes n'étant pas la même.
+ *
+ * Un Y sombre supérieur à 1 n'est pas une erreur de calcul : il dit que le fond est trop
+ * clair pour porter le contraste demandé (voir `contrastBudget`). La valeur est renvoyée
+ * telle quelle, à charge de l'appelant de la voir plutôt que de la découvrir en blanc.
+ */
+function darkLadderFromLight(ladder, background = '#000000') {
+  return ladder.map(Y => (Y === null || Y === undefined ? null
+    // le contraste que ce cran tient en clair, transposé tel quel sur le fond sombre
+    : luminanceForContrastVsBackground(luminanceToContrasts(Y).vsWhite, background)));
+}
+
+/**
+ * La couleur de teinte H et de chroma C dont la luminance vaut exactement `targetY`.
+ *
+ * La chroma demandée peut sortir du gamut sRGB ; elle est alors réduite, ce qui modifie
+ * la luminance — d'où une résolution sur la couleur *après* réduction, et non avant.
+ * `relativeLuminance(oklchToHex(...))` croît avec L, la dichotomie est donc valide.
+ */
+function solveAtLuminance(targetY, C, H, { iters = 60 } = {}) {
+  // Y(L) est une fonction croissante *en escalier* : l'arrondi hex la fait progresser par
+  // paliers. Une dichotomie classique converge vers la marche mais peut s'arrêter du
+  // mauvais côté. On encadre donc la marche, puis on retient celui des deux hex voisins
+  // qui est réellement le plus proche de la cible — la meilleure couleur sRGB possible.
+  let lo = 0, hi = 1;
+  for (let i = 0; i < iters; i++) {
+    const mid = (lo + hi) / 2;
+    if (relativeLuminance(oklchToHex(mid, C, H)) < targetY) lo = mid; else hi = mid;
+  }
+  let L = lo, hex = oklchToHex(lo, C, H), bestErr = Math.abs(relativeLuminance(hex) - targetY);
+  for (const l of [hi, (lo + hi) / 2]) {
+    const cand = oklchToHex(l, C, H);
+    const err = Math.abs(relativeLuminance(cand) - targetY);
+    if (err < bestErr) { bestErr = err; hex = cand; L = l; }
+  }
+  const got = hexToOklch(hex);
+  // La réduction de gamut se lit sur la géométrie, pas sur la couleur arrondie en hex :
+  // l'arrondi décale la chroma mesurée de quelques millièmes même sans aucune réduction,
+  // ce qui rendrait la détection instable au voisinage du plafond.
+  const clippedC = clipChromaOk(L, C, H);
+  return {
+    hex,
+    L: Math.round(L * 10000) / 10000,
+    // chroma réellement présente dans la couleur finale (arrondi hex compris)
+    chroma: Math.round(got.C * 10000) / 10000,
+    requestedChroma: Math.round(C * 10000) / 10000,
+    clipped: C - clippedC > 1e-4,
+    hue: Math.round(got.H * 10) / 10,
+    y: relativeLuminance(hex),
+  };
+}
+
+/**
+ * L'écart de luminance inévitable au voisinage d'une couleur : la grille hex est discrète,
+ * toutes les valeurs de Y ne sont pas atteignables. Sert de tolérance honnête — en deçà,
+ * aucune couleur sRGB ne fait mieux.
+ */
+function luminanceQuantum(hex) {
+  const { L, C, H } = hexToOklch(hex);
+  const y = relativeLuminance(hex);
+  const step = dir => {
+    for (let d = 0.0002; d < 0.06; d += 0.0002) {
+      const alt = oklchToHex(Math.max(0, Math.min(1, L + dir * d)), C, H);
+      if (alt !== hex) return Math.abs(relativeLuminance(alt) - y);
+    }
+    return 0.01;
+  };
+  // On regarde des deux côtés : la cible peut tomber n'importe où entre les deux voisins,
+  // c'est donc le plus large des deux intervalles qui borne l'erreur inévitable.
+  return Math.max(step(1), step(-1));
+}
+
+/**
+ * L'écart de luminance au **voisinage réel** d'une couleur : la distance à la valeur de Y
+ * atteignable la plus proche de chaque côté, la plus large des deux étant retenue.
+ *
+ * À ne pas confondre avec `luminanceQuantum`, qui renvoie l'écart au premier hex *différent*
+ * — souvent un voisin à un LSB sur un seul canal, donc quasi identique en luminance. Ce
+ * nombre-là est une borne basse, et s'en servir comme tolérance produit des tests rouges sans
+ * raison : sur `chartreuse/200` il vaut 6,5·10⁻⁵ alors que le vrai trou entre deux valeurs
+ * atteignables vaut 5,1·10⁻³, soit 79 fois plus. C'est ce trou qui borne l'erreur inévitable,
+ * puisqu'une cible peut tomber n'importe où dedans.
+ */
+function luminanceGap(hex, { window = 0.03, step = 0.0005 } = {}) {
+  const { L, C, H } = hexToOklch(hex);
+  const y = relativeLuminance(hex);
+  let below = -Infinity, above = Infinity;
+  for (let d = -window; d <= window; d += step) {
+    const v = relativeLuminance(oklchToHex(Math.max(0, Math.min(1, L + d)), C, H));
+    if (v < y && v > below) below = v;
+    if (v > y && v < above) above = v;
+  }
+  return Math.max(below === -Infinity ? 0 : y - below, above === Infinity ? 0 : above - y);
+}
+
+/**
+ * Chroma maximale tenable à luminance et teinte données.
+ *
+ * Ce n'est pas la même chose que la chroma maximale à *luminosité* donnée : ici L est
+ * lui-même fonction de C, puisqu'il est re-résolu à chaque essai. On cherche donc le plus
+ * grand C pour lequel la résolution converge sans que le gamut n'ait mordu.
+ */
+function maxChromaAtLuminance(targetY, H, { iters = 22, ceiling = 0.45 } = {}) {
+  if (!solveAtLuminance(targetY, 0.001, H).hex) return 0;
+  let lo = 0, hi = ceiling;
+  if (!solveAtLuminance(targetY, hi, H).clipped) return hi;
+  for (let i = 0; i < iters; i++) {
+    const mid = (lo + hi) / 2;
+    if (solveAtLuminance(targetY, mid, H).clipped) hi = mid; else lo = mid;
+  }
+  return Math.round(lo * 10000) / 10000;
+}
+
+/**
+ * Le profil de chroma en cloche : quelle fraction de la marge disponible on prend, cran
+ * par cran.
+ *
+ * Sans profil, une rampe re-saturée uniformément devient fausse aux extrémités. Le gamut
+ * sRGB laisse énormément de place à Y très bas et très haut — précisément là où la couleur
+ * ne doit pas en prendre : les crans extrêmes sont des **fonds** et des **encres**, pas des
+ * aplats. Mesuré sur un cas réel : sans cloche, le cran 50 sombre d'un bleu gagnait +1065 %
+ * de chroma et cessait d'être une surface. La cloche rend la marge au milieu de la rampe,
+ * là où vivent les couleurs d'accent, et la refuse aux bouts.
+ *
+ * Les valeurs sont des fractions de [0, 1] et se lisent comme un geste : « au cran 500 je
+ * prends 85 % de ce que le gamut m'autorise, au cran 50 j'en prends 25 % ».
+ */
+const BELL_CHROMA = [0.25, 0.40, 0.60, 0.75, 0.85, 0.85, 0.85, 0.75, 0.60, 0.40, 0.25];
+
+/**
+ * On ne colle jamais au bord du gamut : une couleur posée exactement dessus devient fragile
+ * au moindre arrondi, et le moindre ajustement de teinte la fait sortir. 96 % laisse la marge
+ * qu'il faut sans qu'on voie la différence.
+ */
+const GAMUT_CEILING = 0.96;
+
+/** Alias court de BELL_CHROMA — les deux noms circulent, ils désignent la même cloche. */
+const BELL = BELL_CHROMA;
+
+/**
+ * Le profil rééchantillonné sur n crans. Le profil de référence est écrit sur 11 crans —
+ * l'échelle la plus courante — mais rien n'oblige une marque à en avoir 11 : les points de
+ * contrôle sont donc étalés sur la longueur demandée puis lissés (cosinus), ce qui rend le
+ * profil exact quand n vaut sa propre longueur et raisonnable partout ailleurs.
+ */
+function chromaProfile(n, profile = BELL_CHROMA) {
+  if (!Array.isArray(profile) || !profile.length) return new Array(n).fill(1);
+  if (n <= 1) return new Array(n).fill(profile[Math.floor(profile.length / 2)]);
+  const m = profile.length;
+  if (m === 1) return new Array(n).fill(profile[0]);
+  return sampleCurve(profile.map((value, k) => ({ index: (k * (n - 1)) / (m - 1), value })), n);
+}
+
+/**
+ * Le profil lu à la position de chaque cran sur la grille régulière, et non à son rang dans
+ * la liste : avec des crans hors grille, le 500 n'est plus le 6e de la liste, et il doit
+ * pourtant recevoir la même valeur qu'en « standard ». `shades` : le barreau complet ;
+ * `nCore` : le nombre de crans réguliers. Interpolation linéaire entre les points du profil.
+ */
+function profileOnLadder(shades, nCore, profile = BELL_CHROMA) {
+  const m = profile.length;
+  return shades.map(s => {
+    const p = Math.max(0, Math.min(1, ((1 - s / 200) * nCore - 0.5) / Math.max(1, nCore - 1)));
+    const x = p * (m - 1), k = Math.min(m - 2, Math.floor(x)), f = x - k;
+    return profile[k] + (profile[k + 1] - profile[k]) * f;
+  });
+}
+
+/**
+ * Le squelette de luminance d'une rampe : une valeur de Y par step, relevée sur une échelle
+ * déjà générée. C'est ce qui sera verrouillé pendant toute l'édition.
+ */
+function luminanceLadder(scale) {
+  return scale.map(hex => (hex ? relativeLuminance(hex) : null));
+}
+
+/**
+ * La rampe sombre d'une rampe claire : même teinte, luminance imposée par `darkLadder`,
+ * chroma choisie entre deux bornes.
+ *
+ * Deux variantes, et le paramètre `vividness` fait passer continûment de l'une à l'autre :
+ *
+ * - **alignée** (`vividness = 0`) : on reprend la **chroma absolue** du cran clair. Les deux
+ *   modes ont alors la même intensité chromatique, la correction est minimale, et c'est le
+ *   défaut — un mode sombre n'est pas une occasion de redessiner la marque.
+ * - **vive** (`vividness > 0`) : on parcourt en plus cette fraction du chemin qui reste vers
+ *   le maximum tenable. À passer un profil en cloche (`chromaProfile`), jamais une constante.
+ *
+ * Le plafond est volontairement en retrait du bord du gamut (96 %) : une couleur posée
+ * exactement à la frontière devient fragile — le moindre arrondi la fait sortir, et c'est la
+ * réduction de chroma qui paie, donc la teinte perçue qui bouge.
+ *
+ * - **désaturée** (`desaturate > 0`) : on reprend la chroma du clair diminuée de cette part.
+ *   C'est le défaut du studio : une couleur posée sur un fond sombre paraît plus vive qu'en
+ *   clair à chroma égale, et les fonds sombres teintés deviennent vite criards.
+ *
+ * Hors désaturation voulue, la chroma ne régresse jamais par rapport au cran clair, sauf quand
+ * le gamut l'interdit à cette luminance : c'est alors une contrainte physique, et elle est
+ * signalée (`clamped`).
+ */
+function deriveDarkScale(lightScale, darkLadder, {
+  vividness = null, gamutCeiling = 0.96, desaturate = 0,
+} = {}) {
+  return lightScale.map((lightHex, i) => {
+    const targetY = darkLadder[i];
+    if (!lightHex || targetY === null || targetY === undefined) return null;
+
+    const light = hexToOklch(lightHex);
+    const ceiling = maxChromaAtLuminance(targetY, light.H) * gamutCeiling;
+    // variante « alignée » : la chroma du clair, sauf si le gamut ne la tient pas ici.
+    // `desaturate` en retire une part fixe : sur un fond sombre, une couleur à chroma égale
+    // paraît plus saturée qu'en clair (effet Hunt, contraste simultané) et « vibre ».
+    const ds = Array.isArray(desaturate) ? (desaturate[i] ?? 0) : desaturate;
+    const kept = light.C * (1 - Math.max(0, Math.min(1, ds)));
+    const aligned = Math.min(kept, ceiling);
+    const frac = Array.isArray(vividness) ? (vividness[i] ?? 0) : (vividness ?? 0);
+    const wanted = aligned + (ceiling - aligned) * Math.max(0, Math.min(1, frac));
+
+    const solved = solveAtLuminance(targetY, wanted, light.H);
+    return {
+      ...solved,
+      targetY,
+      yDeviation: solved.y - targetY,
+      // hors budget : le fond est trop clair pour le contraste demandé à ce cran
+      outOfBudget: targetY > 1,
+      maxChroma: Math.round(ceiling * 10000) / 10000,
+      clamped: kept > ceiling + 1e-4,
+      chromaGain: light.C > 1e-4 ? Math.round((solved.chroma / light.C) * 1000) / 1000 : null,
+      lightHex,
+      lightChroma: Math.round(light.C * 10000) / 10000,
+    };
+  });
+}
+
+/**
+ * Applique les réglages d'une rampe et renvoie les couleurs résultantes.
+ *
+ * `tuning` décrit, pour chaque step : la teinte et la chroma voulues. Les valeurs sont
+ * exprimées en écart par rapport à la rampe de référence (`hueShift`, `chromaScale`) pour
+ * que les courbes restent lisibles et que changer la couleur source ne casse pas le réglage.
+ * Un step peut aussi être épinglé à une valeur exacte, ce qui rompt volontairement le verrou.
+ */
+function applyTuning(baseScale, ladder, tuning = {}) {
+  const hueShift = tuning.hueShift || [];
+  const chromaFraction = tuning.chromaFraction || [];
+  const pins = tuning.pins || {};
+
+  return baseScale.map((baseHex, i) => {
+    const targetY = ladder[i];
+    if (baseHex === null || targetY === null) return null;
+
+    const pin = pins[i] || pins[String(i)];
+    if (pin) {
+      // épinglage : la valeur exacte l'emporte, le verrou saute pour ce step
+      const y = relativeLuminance(pin);
+      return {
+        hex: pin, pinned: true,
+        y, targetY,
+        yDeviation: y - targetY,
+        ...hexToOklch(pin),
+        clipped: false,
+      };
+    }
+
+    const base = hexToOklch(baseHex);
+    const H = (base.H + (hueShift[i] || 0) + 360) % 360;
+    const ceiling = maxChromaAtLuminance(targetY, H);
+
+    // La chroma s'exprime en fraction de ce que le gamut autorise à cette luminance, et non
+    // en multiple de la couleur de départ : au-dessus du plafond un multiplicateur ne fait
+    // plus rien, alors que la fraction reste un réglage utile sur toute sa course — et c'est
+    // le geste réel, « je me retire du maximum ».
+    const baseCeiling = maxChromaAtLuminance(targetY, base.H);
+    const baseFraction = baseCeiling > 1e-4 ? Math.min(1, base.C / baseCeiling) : 1;
+    const frac = chromaFraction[i] ?? baseFraction;
+
+    const solved = solveAtLuminance(targetY, ceiling * frac, H);
+
+    // Le contraste WCAG est verrouillé, mais la clarté *perçue* ne l'est pas : à luminance
+    // égale, une couleur saturée paraît plus claire qu'un gris (Helmholtz-Kohlrausch).
+    // On mesure l'écart pour pouvoir l'afficher — c'est la limite honnête du procédé.
+    const greyL = hexToOklch(solveAtLuminance(targetY, 0, H).hex).L;
+
+    return {
+      ...solved,
+      pinned: false,
+      targetY,
+      yDeviation: solved.y - targetY,
+      maxChroma: ceiling,
+      fraction: ceiling > 1e-4 ? Math.min(1, solved.chroma / ceiling) : 1,
+      baseFraction,
+      perceivedShift: Math.round((hexToOklch(solved.hex).L - greyL) * 1000) / 1000,
+      baseHex,
+      baseHue: Math.round(base.H * 10) / 10,
+      baseChroma: Math.round(base.C * 10000) / 10000,
+    };
+  });
+}
+
+/**
+ * La moyenne de deux variantes d'une même rampe, faite **sur la chroma**, à luminance et
+ * teinte constantes.
+ *
+ * Le cas est banal en atelier : le client entoure deux propositions pour une famille et
+ * demande « entre les deux ». Le réflexe — moyenner les composantes RGB — est faux : le
+ * mélange déplace Y, donc le contraste, donc l'échelon perd son sens et il faut tout
+ * re-tester. Ici Y est imposé par le barreau et n'entre pas dans la moyenne ; seule la
+ * grandeur qui portait le désaccord, l'éclat, est moyennée.
+ *
+ * La teinte est moyennée par le chemin le plus court, ce qui n'a de sens que si les deux
+ * variantes sont bien deux vivacités de la même couleur : `hueSpread` remonte l'écart réel
+ * pour qu'une moyenne entre deux teintes différentes se voie au lieu de passer.
+ */
+function blendVariants(a, b, ladder) {
+  return a.map((hexA, i) => {
+    const hexB = b[i], targetY = ladder[i];
+    if (!hexA || !hexB || targetY === null || targetY === undefined) return null;
+    const A = hexToOklch(hexA), B = hexToOklch(hexB);
+    const spread = hueDelta(A.H, B.H);
+    const H = (A.H + spread / 2 + 360) % 360;
+    const C = (A.C + B.C) / 2;
+    const solved = solveAtLuminance(targetY, C, H);
+    return {
+      ...solved,
+      targetY,
+      yDeviation: solved.y - targetY,
+      sources: [hexA, hexB],
+      sourceChromas: [Math.round(A.C * 10000) / 10000, Math.round(B.C * 10000) / 10000],
+      hueSpread: Math.round(Math.abs(spread) * 10) / 10,
+    };
+  });
+}
+
+/**
+ * Vérifie qu'un réglage a bien tenu sa promesse : aucun step non épinglé ne doit avoir
+ * bougé en contraste. Le seuil correspond à la quantification hex, en deçà de laquelle
+ * aucune couleur sRGB ne peut être plus précise.
+ */
+function verifyTuning(tuned, { maxRelative = 0.01 } = {}) {
+  const drifted = [], pinned = [];
+  let worst = 0;
+
+  tuned.forEach((t, i) => {
+    if (!t) return;
+    const got = luminanceToContrasts(t.y), want = luminanceToContrasts(t.targetY);
+    if (t.pinned) {
+      pinned.push({
+        index: i, hex: t.hex,
+        vsBlack: got.vsBlack, vsWhite: got.vsWhite,
+        expectedVsBlack: want.vsBlack, expectedVsWhite: want.vsWhite,
+      });
+      return;
+    }
+    // Le critère qui compte n'est pas l'écart de luminance en valeur absolue mais son effet
+    // sur le contraste, et en relatif : 0,05 d'écart sur un contraste de 18:1 n'a aucun sens
+    // pratique, alors que le même écart sur 3:1 en aurait un. Le résiduel est de toute façon
+    // borné par la grille hex — aucune couleur sRGB ne ferait mieux.
+    const rel = Math.max(
+      Math.abs(got.vsBlack - want.vsBlack) / want.vsBlack,
+      Math.abs(got.vsWhite - want.vsWhite) / want.vsWhite,
+    );
+    worst = Math.max(worst, rel);
+    if (rel > maxRelative) {
+      drifted.push({ index: i, hex: t.hex, deviation: t.yDeviation, relative: rel });
+    }
+  });
+
+  return { ok: drifted.length === 0, drifted, pinned, maxRelativeDeviation: worst };
+}
+
+/** Une courbe lisse passant par des points de contrôle, pour dessiner dérive et arc. */
+function sampleCurve(points, n) {
+  if (!points || !points.length) return new Array(n).fill(0);
+  if (points.length === 1) return new Array(n).fill(points[0].value);
+  const sorted = [...points].sort((a, b) => a.index - b.index);
+  return Array.from({ length: n }, (_, i) => {
+    if (i <= sorted[0].index) return sorted[0].value;
+    if (i >= sorted[sorted.length - 1].index) return sorted[sorted.length - 1].value;
+    const hi = sorted.findIndex(p => p.index >= i);
+    const a = sorted[hi - 1], b = sorted[hi];
+    if (a.index === b.index) return b.value;
+    const t = (i - a.index) / (b.index - a.index);
+    // lissage cosinus : évite les cassures visibles aux points de contrôle
+    return lerp(a.value, b.value, (1 - Math.cos(t * Math.PI)) / 2);
+  });
+}
+
+return { luminanceToContrasts, luminanceForContrastVsBlack, luminanceForContrastVsBackground, contrastBudget, darkLadderFromLight, solveAtLuminance, luminanceQuantum, luminanceGap, maxChromaAtLuminance, BELL_CHROMA, GAMUT_CEILING, BELL, chromaProfile, profileOnLadder, luminanceLadder, deriveDarkScale, applyTuning, blendVariants, verifyTuning, sampleCurve };
 })();
 __lib["deltae"] = (function () {
 /**
@@ -2042,8 +2492,9 @@ __lib["methods"] = (function () {
 const {
   hexToOklch, oklchToHex, hexToLab, labToLch, lchToLab, labToHex, clipChromaLab, clipChromaOk,
   hexToRgb, rgbToHex, hexToLstar, contrastVsWhite, contrastVsBlack,
-  bisectLightness, hueDelta, lerpHue, lerp, hexToHsl, hslToHex,
+  bisectLightness, hueDelta, lerpHue, lerp, hexToHsl, hslToHex, relativeLuminance, contrastY,
 } = __lib["color"];
+const { luminanceForContrastVsBlack, solveAtLuminance, verifyTuning } = __lib["tune"];
 const { deltaE2000Hex } = __lib["deltae"];
 const { apcaLc } = __lib["apca"];
 const { hctFromHex, hctToHex } = __lib["cam16"];
@@ -2435,9 +2886,37 @@ function mTuned(ctx) {
   return ctx.steps.map((s, i) => ctx.tuned[s] || base[i]);
 }
 
+/**
+ * Corrigé : la palette en production, retouchée là seulement où elle ne tient pas la règle. Ce
+ * n'est pas une méthode de génération, c'est la palette de l'équipe, corrigée.
+ *
+ * Chaque cran lit le token qui porte son nom (le nom est ce que le code et Figma référencent) ;
+ * à défaut, une couleur au nom de rôle (« default ») posée là par son contraste. Le token est
+ * gardé tel quel s'il tient déjà le contrat du cran : les mêmes seuils franchis sur le fond clair
+ * que la cible, et un contraste à moins de 1 % de la cible (la tolérance de `verifyTuning`, celle
+ * que suppose RULE_MARGIN). Sinon, il est amené à la luminance du cran, teinte et chroma OKLCH
+ * gardées (`solveAtLuminance` réduit la chroma si le gamut l'exige). Un cran sans token vient de la
+ * méthode de base (`correctedBase`, le Fusilier adapté par défaut).
+ */
+function mCorrected(ctx) {
+  const base = ctx.scales[ctx.correctedBase] || ctx.scales.fusilier;
+  const bgY = relativeLuminance(ctx.lightBackground);
+  return ctx.steps.map((step, i) => {
+    const hex = ctx.anchors[step] || ctx.anchorPlacement.placements.find(p => p.index === i && !ctx.steps.includes(p.role))?.hex;
+    if (!hex) return base[i];
+    const targetY = luminanceForContrastVsBlack(21 ** (ctx.ladders.shade[i] / 200)), y = relativeLuminance(hex);
+    const holds = verifyTuning([{ y, targetY }]).ok
+      && ctx.thresholds.every(t => (contrastY(y, bgY) >= t) === (contrastY(targetY, bgY) >= t));
+    if (holds) return hex;
+    const { C, H } = hexToOklch(hex);
+    return solveAtLuminance(targetY, C, H).hex;
+  });
+}
+
 const METHOD_IMPL = {
   existing: mExisting,
   anchored: mAnchored,
+  corrected: mCorrected,
   tuned: mTuned,
   oklch: mOklch,
   fusilier: mFusilier,
@@ -2452,9 +2931,12 @@ const METHOD_IMPL = {
   tailwind: mTailwind,
 };
 
-/** Ordre de calcul : `anchored` a besoin de `fusilier`, `existing` du placement des ancres. */
+/**
+ * Ordre de calcul : `anchored` a besoin de `fusilier`, `existing` du placement des ancres,
+ * `corrected` de sa méthode de base, `tuned` de la sienne (qui peut être `corrected`).
+ */
 const METHOD_COMPUTE_ORDER = [
-  'oklch', 'fusilier', 'colorshades', 'mix', 'hct', 'leonardo', 'leonardoAdapted', 'apca', 'easing', 'curves', 'tailwind', 'existing', 'anchored', 'tuned',
+  'oklch', 'fusilier', 'colorshades', 'mix', 'hct', 'leonardo', 'leonardoAdapted', 'apca', 'easing', 'curves', 'tailwind', 'existing', 'anchored', 'corrected', 'tuned',
 ];
 
 /** Méthodes creuses : elles n'ont pas de valeur à tous les steps. */
@@ -2984,455 +3466,6 @@ function hueProximity(ramps, {
 }
 
 return { contrastMatrix, methodMetrics, interchangeability, monotonicity, hueDrift, usageScores, anchorConsistency, hueProximity };
-})();
-__lib["tune"] = (function () {
-// Édition à luminance verrouillée.
-//
-// Le contraste d'une couleur face au blanc et face au noir ne dépend que de sa luminance
-// relative Y — et les deux sont liés : C_blanc × C_noir = 21, toujours. Verrouiller « le
-// contraste » revient donc à verrouiller un seul nombre, Y, et il reste deux degrés de
-// liberté entièrement libres : la teinte et la chroma.
-//
-// C'est tout le principe de ce module : on choisit H et C, on résout L.
-
-const {
-  hexToOklch, oklchToHex, clipChromaOk, relativeLuminance,
-  bisectLightness, lerp, hueDelta,
-} = __lib["color"];
-
-/** Y ↔ contrastes. Une seule grandeur, deux lectures. */
-const luminanceToContrasts = Y => ({
-  vsBlack: (Y + 0.05) / 0.05,
-  vsWhite: 1.05 / (Y + 0.05),
-});
-
-/** Y visé par un contraste donné face au noir (l'inverse de la relation ci-dessus). */
-const luminanceForContrastVsBlack = c => c * 0.05 - 0.05;
-
-/**
- * Y visé par un contraste donné face à un fond quelconque.
- *
- * Le 0,05 de la formule WCAG n'est pas une constante du fond, c'est le terme de voile
- * (flare) ajouté aux deux luminances. Le fond n'entre donc dans le calcul que par son
- * propre Y + 0,05 — d'où la généralisation directe de la fonction ci-dessus, dont le noir
- * pur (Y = 0) n'est que le cas particulier.
- */
-const luminanceForContrastVsBackground = (c, bgHex) =>
-  c * (relativeLuminance(bgHex) + 0.05) - 0.05;
-
-/**
- * Contraste maximal qu'un fond peut porter : celui du blanc pur posé dessus.
- *
- * Face au noir pur il vaut 21, et c'est de là que vient tout le vocabulaire des shades.
- * Face à un fond sombre mais non noir il est strictement plus petit — 19,41 sur `#0e0d0d`
- * — et c'est une limite dure : aucune couleur sRGB ne dépassera ce chiffre sur ce fond.
- * C'est ce qui rend le haut d'une rampe sombre structurellement plus resserré que le bas
- * d'une rampe claire, et c'est à vérifier **avant** de poser un barreau de cibles.
- */
-const contrastBudget = bgHex => 1.05 / (relativeLuminance(bgHex) + 0.05);
-
-/**
- * Le barreau de luminance du mode sombre, déduit de celui du mode clair par **égalité de
- * contraste**.
- *
- * C'est la seule dérivation qui garantit qu'un échelon porte le même sens dans les deux
- * modes : si `500` vaut 4,59 sur le blanc en clair, il doit valoir 4,59 sur le fond sombre
- * en sombre — le seuil AA tombe alors au même cran des deux côtés, et une règle de design
- * system écrite une fois reste vraie une fois le thème inversé.
- *
- *     Y_sombre = C_clair × (Y_fond + 0,05) − 0,05,  avec C_clair = 1,05 / (Y_clair + 0,05)
- *
- * Le barreau reste **aligné sur les index** : l'entrée i du barreau clair donne l'entrée i
- * du barreau sombre. C'est bien une rampe inversée en clarté, mais ce n'est pas un miroir
- * d'index — inverser l'ordre des crans donnerait des contrastes faux, l'amplitude des deux
- * modes n'étant pas la même.
- *
- * Un Y sombre supérieur à 1 n'est pas une erreur de calcul : il dit que le fond est trop
- * clair pour porter le contraste demandé (voir `contrastBudget`). La valeur est renvoyée
- * telle quelle, à charge de l'appelant de la voir plutôt que de la découvrir en blanc.
- */
-function darkLadderFromLight(ladder, background = '#000000') {
-  return ladder.map(Y => (Y === null || Y === undefined ? null
-    // le contraste que ce cran tient en clair, transposé tel quel sur le fond sombre
-    : luminanceForContrastVsBackground(luminanceToContrasts(Y).vsWhite, background)));
-}
-
-/**
- * La couleur de teinte H et de chroma C dont la luminance vaut exactement `targetY`.
- *
- * La chroma demandée peut sortir du gamut sRGB ; elle est alors réduite, ce qui modifie
- * la luminance — d'où une résolution sur la couleur *après* réduction, et non avant.
- * `relativeLuminance(oklchToHex(...))` croît avec L, la dichotomie est donc valide.
- */
-function solveAtLuminance(targetY, C, H, { iters = 60 } = {}) {
-  // Y(L) est une fonction croissante *en escalier* : l'arrondi hex la fait progresser par
-  // paliers. Une dichotomie classique converge vers la marche mais peut s'arrêter du
-  // mauvais côté. On encadre donc la marche, puis on retient celui des deux hex voisins
-  // qui est réellement le plus proche de la cible — la meilleure couleur sRGB possible.
-  let lo = 0, hi = 1;
-  for (let i = 0; i < iters; i++) {
-    const mid = (lo + hi) / 2;
-    if (relativeLuminance(oklchToHex(mid, C, H)) < targetY) lo = mid; else hi = mid;
-  }
-  let L = lo, hex = oklchToHex(lo, C, H), bestErr = Math.abs(relativeLuminance(hex) - targetY);
-  for (const l of [hi, (lo + hi) / 2]) {
-    const cand = oklchToHex(l, C, H);
-    const err = Math.abs(relativeLuminance(cand) - targetY);
-    if (err < bestErr) { bestErr = err; hex = cand; L = l; }
-  }
-  const got = hexToOklch(hex);
-  // La réduction de gamut se lit sur la géométrie, pas sur la couleur arrondie en hex :
-  // l'arrondi décale la chroma mesurée de quelques millièmes même sans aucune réduction,
-  // ce qui rendrait la détection instable au voisinage du plafond.
-  const clippedC = clipChromaOk(L, C, H);
-  return {
-    hex,
-    L: Math.round(L * 10000) / 10000,
-    // chroma réellement présente dans la couleur finale (arrondi hex compris)
-    chroma: Math.round(got.C * 10000) / 10000,
-    requestedChroma: Math.round(C * 10000) / 10000,
-    clipped: C - clippedC > 1e-4,
-    hue: Math.round(got.H * 10) / 10,
-    y: relativeLuminance(hex),
-  };
-}
-
-/**
- * L'écart de luminance inévitable au voisinage d'une couleur : la grille hex est discrète,
- * toutes les valeurs de Y ne sont pas atteignables. Sert de tolérance honnête — en deçà,
- * aucune couleur sRGB ne fait mieux.
- */
-function luminanceQuantum(hex) {
-  const { L, C, H } = hexToOklch(hex);
-  const y = relativeLuminance(hex);
-  const step = dir => {
-    for (let d = 0.0002; d < 0.06; d += 0.0002) {
-      const alt = oklchToHex(Math.max(0, Math.min(1, L + dir * d)), C, H);
-      if (alt !== hex) return Math.abs(relativeLuminance(alt) - y);
-    }
-    return 0.01;
-  };
-  // On regarde des deux côtés : la cible peut tomber n'importe où entre les deux voisins,
-  // c'est donc le plus large des deux intervalles qui borne l'erreur inévitable.
-  return Math.max(step(1), step(-1));
-}
-
-/**
- * L'écart de luminance au **voisinage réel** d'une couleur : la distance à la valeur de Y
- * atteignable la plus proche de chaque côté, la plus large des deux étant retenue.
- *
- * À ne pas confondre avec `luminanceQuantum`, qui renvoie l'écart au premier hex *différent*
- * — souvent un voisin à un LSB sur un seul canal, donc quasi identique en luminance. Ce
- * nombre-là est une borne basse, et s'en servir comme tolérance produit des tests rouges sans
- * raison : sur `chartreuse/200` il vaut 6,5·10⁻⁵ alors que le vrai trou entre deux valeurs
- * atteignables vaut 5,1·10⁻³, soit 79 fois plus. C'est ce trou qui borne l'erreur inévitable,
- * puisqu'une cible peut tomber n'importe où dedans.
- */
-function luminanceGap(hex, { window = 0.03, step = 0.0005 } = {}) {
-  const { L, C, H } = hexToOklch(hex);
-  const y = relativeLuminance(hex);
-  let below = -Infinity, above = Infinity;
-  for (let d = -window; d <= window; d += step) {
-    const v = relativeLuminance(oklchToHex(Math.max(0, Math.min(1, L + d)), C, H));
-    if (v < y && v > below) below = v;
-    if (v > y && v < above) above = v;
-  }
-  return Math.max(below === -Infinity ? 0 : y - below, above === Infinity ? 0 : above - y);
-}
-
-/**
- * Chroma maximale tenable à luminance et teinte données.
- *
- * Ce n'est pas la même chose que la chroma maximale à *luminosité* donnée : ici L est
- * lui-même fonction de C, puisqu'il est re-résolu à chaque essai. On cherche donc le plus
- * grand C pour lequel la résolution converge sans que le gamut n'ait mordu.
- */
-function maxChromaAtLuminance(targetY, H, { iters = 22, ceiling = 0.45 } = {}) {
-  if (!solveAtLuminance(targetY, 0.001, H).hex) return 0;
-  let lo = 0, hi = ceiling;
-  if (!solveAtLuminance(targetY, hi, H).clipped) return hi;
-  for (let i = 0; i < iters; i++) {
-    const mid = (lo + hi) / 2;
-    if (solveAtLuminance(targetY, mid, H).clipped) hi = mid; else lo = mid;
-  }
-  return Math.round(lo * 10000) / 10000;
-}
-
-/**
- * Le profil de chroma en cloche : quelle fraction de la marge disponible on prend, cran
- * par cran.
- *
- * Sans profil, une rampe re-saturée uniformément devient fausse aux extrémités. Le gamut
- * sRGB laisse énormément de place à Y très bas et très haut — précisément là où la couleur
- * ne doit pas en prendre : les crans extrêmes sont des **fonds** et des **encres**, pas des
- * aplats. Mesuré sur un cas réel : sans cloche, le cran 50 sombre d'un bleu gagnait +1065 %
- * de chroma et cessait d'être une surface. La cloche rend la marge au milieu de la rampe,
- * là où vivent les couleurs d'accent, et la refuse aux bouts.
- *
- * Les valeurs sont des fractions de [0, 1] et se lisent comme un geste : « au cran 500 je
- * prends 85 % de ce que le gamut m'autorise, au cran 50 j'en prends 25 % ».
- */
-const BELL_CHROMA = [0.25, 0.40, 0.60, 0.75, 0.85, 0.85, 0.85, 0.75, 0.60, 0.40, 0.25];
-
-/**
- * On ne colle jamais au bord du gamut : une couleur posée exactement dessus devient fragile
- * au moindre arrondi, et le moindre ajustement de teinte la fait sortir. 96 % laisse la marge
- * qu'il faut sans qu'on voie la différence.
- */
-const GAMUT_CEILING = 0.96;
-
-/** Alias court de BELL_CHROMA — les deux noms circulent, ils désignent la même cloche. */
-const BELL = BELL_CHROMA;
-
-/**
- * Le profil rééchantillonné sur n crans. Le profil de référence est écrit sur 11 crans —
- * l'échelle la plus courante — mais rien n'oblige une marque à en avoir 11 : les points de
- * contrôle sont donc étalés sur la longueur demandée puis lissés (cosinus), ce qui rend le
- * profil exact quand n vaut sa propre longueur et raisonnable partout ailleurs.
- */
-function chromaProfile(n, profile = BELL_CHROMA) {
-  if (!Array.isArray(profile) || !profile.length) return new Array(n).fill(1);
-  if (n <= 1) return new Array(n).fill(profile[Math.floor(profile.length / 2)]);
-  const m = profile.length;
-  if (m === 1) return new Array(n).fill(profile[0]);
-  return sampleCurve(profile.map((value, k) => ({ index: (k * (n - 1)) / (m - 1), value })), n);
-}
-
-/**
- * Le profil lu à la position de chaque cran sur la grille régulière, et non à son rang dans
- * la liste : avec des crans hors grille, le 500 n'est plus le 6e de la liste, et il doit
- * pourtant recevoir la même valeur qu'en « standard ». `shades` : le barreau complet ;
- * `nCore` : le nombre de crans réguliers. Interpolation linéaire entre les points du profil.
- */
-function profileOnLadder(shades, nCore, profile = BELL_CHROMA) {
-  const m = profile.length;
-  return shades.map(s => {
-    const p = Math.max(0, Math.min(1, ((1 - s / 200) * nCore - 0.5) / Math.max(1, nCore - 1)));
-    const x = p * (m - 1), k = Math.min(m - 2, Math.floor(x)), f = x - k;
-    return profile[k] + (profile[k + 1] - profile[k]) * f;
-  });
-}
-
-/**
- * Le squelette de luminance d'une rampe : une valeur de Y par step, relevée sur une échelle
- * déjà générée. C'est ce qui sera verrouillé pendant toute l'édition.
- */
-function luminanceLadder(scale) {
-  return scale.map(hex => (hex ? relativeLuminance(hex) : null));
-}
-
-/**
- * La rampe sombre d'une rampe claire : même teinte, luminance imposée par `darkLadder`,
- * chroma choisie entre deux bornes.
- *
- * Deux variantes, et le paramètre `vividness` fait passer continûment de l'une à l'autre :
- *
- * - **alignée** (`vividness = 0`) : on reprend la **chroma absolue** du cran clair. Les deux
- *   modes ont alors la même intensité chromatique, la correction est minimale, et c'est le
- *   défaut — un mode sombre n'est pas une occasion de redessiner la marque.
- * - **vive** (`vividness > 0`) : on parcourt en plus cette fraction du chemin qui reste vers
- *   le maximum tenable. À passer un profil en cloche (`chromaProfile`), jamais une constante.
- *
- * Le plafond est volontairement en retrait du bord du gamut (96 %) : une couleur posée
- * exactement à la frontière devient fragile — le moindre arrondi la fait sortir, et c'est la
- * réduction de chroma qui paie, donc la teinte perçue qui bouge.
- *
- * - **désaturée** (`desaturate > 0`) : on reprend la chroma du clair diminuée de cette part.
- *   C'est le défaut du studio : une couleur posée sur un fond sombre paraît plus vive qu'en
- *   clair à chroma égale, et les fonds sombres teintés deviennent vite criards.
- *
- * Hors désaturation voulue, la chroma ne régresse jamais par rapport au cran clair, sauf quand
- * le gamut l'interdit à cette luminance : c'est alors une contrainte physique, et elle est
- * signalée (`clamped`).
- */
-function deriveDarkScale(lightScale, darkLadder, {
-  vividness = null, gamutCeiling = 0.96, desaturate = 0,
-} = {}) {
-  return lightScale.map((lightHex, i) => {
-    const targetY = darkLadder[i];
-    if (!lightHex || targetY === null || targetY === undefined) return null;
-
-    const light = hexToOklch(lightHex);
-    const ceiling = maxChromaAtLuminance(targetY, light.H) * gamutCeiling;
-    // variante « alignée » : la chroma du clair, sauf si le gamut ne la tient pas ici.
-    // `desaturate` en retire une part fixe : sur un fond sombre, une couleur à chroma égale
-    // paraît plus saturée qu'en clair (effet Hunt, contraste simultané) et « vibre ».
-    const ds = Array.isArray(desaturate) ? (desaturate[i] ?? 0) : desaturate;
-    const kept = light.C * (1 - Math.max(0, Math.min(1, ds)));
-    const aligned = Math.min(kept, ceiling);
-    const frac = Array.isArray(vividness) ? (vividness[i] ?? 0) : (vividness ?? 0);
-    const wanted = aligned + (ceiling - aligned) * Math.max(0, Math.min(1, frac));
-
-    const solved = solveAtLuminance(targetY, wanted, light.H);
-    return {
-      ...solved,
-      targetY,
-      yDeviation: solved.y - targetY,
-      // hors budget : le fond est trop clair pour le contraste demandé à ce cran
-      outOfBudget: targetY > 1,
-      maxChroma: Math.round(ceiling * 10000) / 10000,
-      clamped: kept > ceiling + 1e-4,
-      chromaGain: light.C > 1e-4 ? Math.round((solved.chroma / light.C) * 1000) / 1000 : null,
-      lightHex,
-      lightChroma: Math.round(light.C * 10000) / 10000,
-    };
-  });
-}
-
-/**
- * Applique les réglages d'une rampe et renvoie les couleurs résultantes.
- *
- * `tuning` décrit, pour chaque step : la teinte et la chroma voulues. Les valeurs sont
- * exprimées en écart par rapport à la rampe de référence (`hueShift`, `chromaScale`) pour
- * que les courbes restent lisibles et que changer la couleur source ne casse pas le réglage.
- * Un step peut aussi être épinglé à une valeur exacte, ce qui rompt volontairement le verrou.
- */
-function applyTuning(baseScale, ladder, tuning = {}) {
-  const hueShift = tuning.hueShift || [];
-  const chromaFraction = tuning.chromaFraction || [];
-  const pins = tuning.pins || {};
-
-  return baseScale.map((baseHex, i) => {
-    const targetY = ladder[i];
-    if (baseHex === null || targetY === null) return null;
-
-    const pin = pins[i] || pins[String(i)];
-    if (pin) {
-      // épinglage : la valeur exacte l'emporte, le verrou saute pour ce step
-      const y = relativeLuminance(pin);
-      return {
-        hex: pin, pinned: true,
-        y, targetY,
-        yDeviation: y - targetY,
-        ...hexToOklch(pin),
-        clipped: false,
-      };
-    }
-
-    const base = hexToOklch(baseHex);
-    const H = (base.H + (hueShift[i] || 0) + 360) % 360;
-    const ceiling = maxChromaAtLuminance(targetY, H);
-
-    // La chroma s'exprime en fraction de ce que le gamut autorise à cette luminance, et non
-    // en multiple de la couleur de départ : au-dessus du plafond un multiplicateur ne fait
-    // plus rien, alors que la fraction reste un réglage utile sur toute sa course — et c'est
-    // le geste réel, « je me retire du maximum ».
-    const baseCeiling = maxChromaAtLuminance(targetY, base.H);
-    const baseFraction = baseCeiling > 1e-4 ? Math.min(1, base.C / baseCeiling) : 1;
-    const frac = chromaFraction[i] ?? baseFraction;
-
-    const solved = solveAtLuminance(targetY, ceiling * frac, H);
-
-    // Le contraste WCAG est verrouillé, mais la clarté *perçue* ne l'est pas : à luminance
-    // égale, une couleur saturée paraît plus claire qu'un gris (Helmholtz-Kohlrausch).
-    // On mesure l'écart pour pouvoir l'afficher — c'est la limite honnête du procédé.
-    const greyL = hexToOklch(solveAtLuminance(targetY, 0, H).hex).L;
-
-    return {
-      ...solved,
-      pinned: false,
-      targetY,
-      yDeviation: solved.y - targetY,
-      maxChroma: ceiling,
-      fraction: ceiling > 1e-4 ? Math.min(1, solved.chroma / ceiling) : 1,
-      baseFraction,
-      perceivedShift: Math.round((hexToOklch(solved.hex).L - greyL) * 1000) / 1000,
-      baseHex,
-      baseHue: Math.round(base.H * 10) / 10,
-      baseChroma: Math.round(base.C * 10000) / 10000,
-    };
-  });
-}
-
-/**
- * La moyenne de deux variantes d'une même rampe, faite **sur la chroma**, à luminance et
- * teinte constantes.
- *
- * Le cas est banal en atelier : le client entoure deux propositions pour une famille et
- * demande « entre les deux ». Le réflexe — moyenner les composantes RGB — est faux : le
- * mélange déplace Y, donc le contraste, donc l'échelon perd son sens et il faut tout
- * re-tester. Ici Y est imposé par le barreau et n'entre pas dans la moyenne ; seule la
- * grandeur qui portait le désaccord, l'éclat, est moyennée.
- *
- * La teinte est moyennée par le chemin le plus court, ce qui n'a de sens que si les deux
- * variantes sont bien deux vivacités de la même couleur : `hueSpread` remonte l'écart réel
- * pour qu'une moyenne entre deux teintes différentes se voie au lieu de passer.
- */
-function blendVariants(a, b, ladder) {
-  return a.map((hexA, i) => {
-    const hexB = b[i], targetY = ladder[i];
-    if (!hexA || !hexB || targetY === null || targetY === undefined) return null;
-    const A = hexToOklch(hexA), B = hexToOklch(hexB);
-    const spread = hueDelta(A.H, B.H);
-    const H = (A.H + spread / 2 + 360) % 360;
-    const C = (A.C + B.C) / 2;
-    const solved = solveAtLuminance(targetY, C, H);
-    return {
-      ...solved,
-      targetY,
-      yDeviation: solved.y - targetY,
-      sources: [hexA, hexB],
-      sourceChromas: [Math.round(A.C * 10000) / 10000, Math.round(B.C * 10000) / 10000],
-      hueSpread: Math.round(Math.abs(spread) * 10) / 10,
-    };
-  });
-}
-
-/**
- * Vérifie qu'un réglage a bien tenu sa promesse : aucun step non épinglé ne doit avoir
- * bougé en contraste. Le seuil correspond à la quantification hex, en deçà de laquelle
- * aucune couleur sRGB ne peut être plus précise.
- */
-function verifyTuning(tuned, { maxRelative = 0.01 } = {}) {
-  const drifted = [], pinned = [];
-  let worst = 0;
-
-  tuned.forEach((t, i) => {
-    if (!t) return;
-    const got = luminanceToContrasts(t.y), want = luminanceToContrasts(t.targetY);
-    if (t.pinned) {
-      pinned.push({
-        index: i, hex: t.hex,
-        vsBlack: got.vsBlack, vsWhite: got.vsWhite,
-        expectedVsBlack: want.vsBlack, expectedVsWhite: want.vsWhite,
-      });
-      return;
-    }
-    // Le critère qui compte n'est pas l'écart de luminance en valeur absolue mais son effet
-    // sur le contraste, et en relatif : 0,05 d'écart sur un contraste de 18:1 n'a aucun sens
-    // pratique, alors que le même écart sur 3:1 en aurait un. Le résiduel est de toute façon
-    // borné par la grille hex — aucune couleur sRGB ne ferait mieux.
-    const rel = Math.max(
-      Math.abs(got.vsBlack - want.vsBlack) / want.vsBlack,
-      Math.abs(got.vsWhite - want.vsWhite) / want.vsWhite,
-    );
-    worst = Math.max(worst, rel);
-    if (rel > maxRelative) {
-      drifted.push({ index: i, hex: t.hex, deviation: t.yDeviation, relative: rel });
-    }
-  });
-
-  return { ok: drifted.length === 0, drifted, pinned, maxRelativeDeviation: worst };
-}
-
-/** Une courbe lisse passant par des points de contrôle, pour dessiner dérive et arc. */
-function sampleCurve(points, n) {
-  if (!points || !points.length) return new Array(n).fill(0);
-  if (points.length === 1) return new Array(n).fill(points[0].value);
-  const sorted = [...points].sort((a, b) => a.index - b.index);
-  return Array.from({ length: n }, (_, i) => {
-    if (i <= sorted[0].index) return sorted[0].value;
-    if (i >= sorted[sorted.length - 1].index) return sorted[sorted.length - 1].value;
-    const hi = sorted.findIndex(p => p.index >= i);
-    const a = sorted[hi - 1], b = sorted[hi];
-    if (a.index === b.index) return b.value;
-    const t = (i - a.index) / (b.index - a.index);
-    // lissage cosinus : évite les cassures visibles aux points de contrôle
-    return lerp(a.value, b.value, (1 - Math.cos(t * Math.PI)) / 2);
-  });
-}
-
-return { luminanceToContrasts, luminanceForContrastVsBlack, luminanceForContrastVsBackground, contrastBudget, darkLadderFromLight, solveAtLuminance, luminanceQuantum, luminanceGap, maxChromaAtLuminance, BELL_CHROMA, GAMUT_CEILING, BELL, chromaProfile, profileOnLadder, luminanceLadder, deriveDarkScale, applyTuning, blendVariants, verifyTuning, sampleCurve };
 })();
 __lib["cvd"] = (function () {
 // Les daltonismes : simuler (Machado, Oliveira et Fernandes 2009, sévérité maximale), mesurer
@@ -4045,7 +4078,7 @@ function synthesizeSeed(anchors, ladders, seedIndex) {
 
 /** Ordre d'affichage : l'existant d'abord (le point de départ), le core mis en avant. */
 const METHOD_DISPLAY_ORDER = [
-  'existing', 'tuned', 'anchored', 'oklch', 'fusilier', 'colorshades', 'mix', 'hct', 'leonardo', 'leonardoAdapted', 'apca', 'easing', 'curves', 'tailwind',
+  'existing', 'tuned', 'corrected', 'anchored', 'oklch', 'fusilier', 'colorshades', 'mix', 'hct', 'leonardo', 'leonardoAdapted', 'apca', 'easing', 'curves', 'tailwind',
 ];
 
 const n1 = (x, lang) => {
@@ -4060,7 +4093,23 @@ function methodCatalog(spec, ladders, rules, tunedBase) {
   const first = spec.steps[0], last = spec.steps[n - 1], seed = spec.seedStep;
   const roles = Object.keys(spec.anchorRoles || {}).join(', ');
   const anyTuned = spec.ramps.some(r => r.tuned);
+  // la palette corrigée n'a de sens que pour une palette importée (ses couleurs ne sont pas épinglées)
+  const correctable = !spec.demo && (spec.pinDefault === false || spec.coreMethod === 'corrected');
+  const base = spec.correctedBase || 'fusilier';
   return {
+    ...(correctable ? { corrected: {
+      label: t(() => 'Ta palette, corrigée', () => 'Your palette, corrected'),
+      short: t(() => 'Corrigée', () => 'Corrected'),
+      generated: true,
+      desc: t(() => `La palette en production, retouchée là seulement où elle ne tient pas la règle : chaque cran lit le token qui porte son nom. `
+        + `Il est gardé tel quel s'il tient déjà le contrat du cran (les mêmes seuils franchis que la cible, un contraste à moins de 1 % de la cible) ; `
+        + `sinon, il est amené au contraste du cran en gardant sa teinte et sa chroma OKLCH. Les crans sans token viennent de « ${base} ». `
+        + `Ce n'est pas une méthode : c'est la palette de l'équipe, corrigée, avec le moins de tokens changés possible.`,
+      () => `The palette in production, touched only where it does not hold the rule: each step reads the token that carries its name. `
+        + `It is kept as is when it already holds the step's contract (the same thresholds crossed as the target, contrast within 1% of the target); `
+        + `otherwise it is brought to the step's contrast, keeping its OKLCH hue and chroma. Steps without a token come from “${base}”. `
+        + `Not a method: the team's own palette, corrected, with as few tokens changed as possible.`),
+    } } : {}),
     ...(anyTuned ? { tuned: {
       label: t(() => 'Réglé à la main (luminance verrouillée)', () => 'Hand-tuned (locked luminance)'),
       short: t(() => 'Réglé', () => 'Tuned'),
@@ -4374,6 +4423,7 @@ function buildData(spec) {
    */
   const darkCfg = spec.darkMode || null;
   const lightBackground = spec.lightBackground || '#ffffff';
+  const thresholds = spec.contract?.thresholds ?? [3, 4.5, 7];
   let dark = null;
   if (darkCfg) {
     const background = darkCfg.background;
@@ -4431,7 +4481,8 @@ function buildData(spec) {
   const methodOrder = METHOD_DISPLAY_ORDER.filter(m => methods[m]);
   const coreMethod = spec.coreMethod || 'fusilier';
   // la méthode qui reçoit l'éclat vif : celle du core, ou celle sous les réglages
-  const vividBase = coreMethod === 'tuned' ? tunedBase : ['existing', 'anchored'].includes(coreMethod) ? null : coreMethod;
+  // (jamais la palette corrigée : l'éclat vif changerait les tokens qu'elle garde)
+  const vividBase = coreMethod === 'tuned' ? (tunedBase === 'corrected' ? null : tunedBase) : ['existing', 'anchored', 'corrected'].includes(coreMethod) ? null : coreMethod;
   const vividBell = profileOnLadder(ladders.shade, n, BELL_CHROMA);
 
   // Déclinaisons de teinte : opt-in par la spec. Générées avec la méthode core, sauf si
@@ -4497,6 +4548,7 @@ function buildData(spec) {
       seed, anchors, steps: allSteps, n: nAll, seedIndex: seedIndexAll, ladders,
       tuned: rspec.tuned || null,
       tunedBase,
+      correctedBase: spec.correctedBase || 'fusilier', lightBackground, thresholds,
       isNeutral: rspec.kind === 'neutral',
       anchorPlacement,
       scales: {},
@@ -4848,7 +4900,7 @@ function buildData(spec) {
       maxHueDrift: spec.contract?.maxHueDrift ?? 25,
       // sans budget déclaré, la dispersion se juge contre le plancher sRGB de chaque cran
       maxRelativeSpread: spec.contract?.maxRelativeSpread ?? null,
-      thresholds: spec.contract?.thresholds ?? [3, 4.5, 7],
+      thresholds,
       // la norme qui écrit la règle : WCAG 2 par défaut ; `apca` ajoute la règle relue en Lc
       norm: spec.contract?.norm === 'apca' ? 'apca' : 'wcag2',
     },
@@ -5614,6 +5666,7 @@ __lib["outputs"] = (function () {
 const { relativeLuminance, contrast } = __lib["color"];
 const { ruleWords } = __lib["naming"];
 const { maxChromaAtLuminance } = __lib["tune"];
+const { deltaE2000Hex } = __lib["deltae"];
 
 const GAMUT_HUE_STEPS = 72;   // frontière du gamut échantillonnée tous les 5°
 
@@ -5972,6 +6025,24 @@ function guideData(spec, data) {
 // ---------------------------------------------------------------- table de migration
 
 /**
+ * Ce que coûte une méthode à une palette déjà livrée : chaque token relu **à son propre nom** (le
+ * cran que l'équipe appelle ainsi, celui que le code et Figma référencent), à défaut — un nom de
+ * rôle comme « default » — au cran où son contraste le pose. Gardé : ΔE2000 sous 1, comme
+ * « inchangée » dans la table. Null sans couleur existante.
+ */
+function migrationCost(data, m) {
+  const steps = data.meta.steps;
+  const des = data.anchorMap.map(a => {
+    const i = steps.indexOf(steps.includes(a.role) ? a.role : a.placedStep);
+    const h = i < 0 ? null : data.ramps.find(r => r.name === a.ramp).colors[m]?.[i];
+    return h ? deltaE2000Hex(a.hex, h) : null;
+  }).filter(x => x !== null);
+  if (!data.methods.existing || !des.length) return null;
+  const kept = des.filter(d => d < 1).length, r1 = x => Math.round(x * 10) / 10;
+  return { tokens: des.length, kept, changed: des.length - kept, meanDE: r1(des.reduce((x, y) => x + y, 0) / des.length), maxDE: r1(Math.max(...des)) };
+}
+
+/**
  * Avant / après : chaque couleur existante, ce qu'elle devient, de combien elle bouge et
  * pourquoi. C'est le document qui sert à migrer une base de code et à le faire accepter.
  */
@@ -6002,6 +6073,10 @@ function migrationTable(spec, data, { lang = spec.lang || 'en' } = {}) {
   }
   L.push('', T(`${renamed} couleur(s) changent de nom, ${moved} sont ajustées, ${far} n'ont pas d'équivalent, les autres restent en place.`,
     `${renamed} colour(s) change name, ${moved} are adjusted, ${far} have no equivalent, the others stay put.`));
+  // le chiffre qui coûte une migration : les tokens dont la valeur change sous le nom que le code référence
+  const mc = migrationCost(data, core);
+  if (mc) L.push('', T(`À leur propre nom (ce que le code et Figma référencent) : ${mc.kept} token(s) sur ${mc.tokens} gardent leur valeur, ${mc.changed} changent (ΔE moyen ${d(mc.meanDE)}, max ${d(mc.maxDE)}).`,
+    `At their own name (what code and Figma reference): ${mc.kept} of ${mc.tokens} token(s) keep their value, ${mc.changed} change (mean ΔE ${d(mc.meanDE)}, max ${d(mc.maxDE)}).`));
   const worst = gaps.filter(g => g.de >= 1).sort((x, y) => y.de - x.de).slice(0, 5);
   if (worst.length) L.push('', T('Les plus grands écarts : ', 'The largest gaps: ') + worst.map(g => `${g.name} (ΔE ${d(g.de)})`).join(', ') + '.');
   if ((spec.notes || []).length) L.push('', `## ${T('Exceptions documentées', 'Documented exceptions')}`, '', ...spec.notes.map(n => `- ${n}`));
@@ -6046,7 +6121,7 @@ function tailwindTheme(spec, data) {
     + (data.meta.dark ? '\n[data-theme="dark"] {\n' + cssVars(spec, data, 'dark') + '\n}\n' : '');
 }
 
-return { GAMUT_HUE_STEPS, gamutBoundary, tunerDataFrom, staticValue, usageOf, usageFacts, tokenTrees, usageGuide, guideData, migrationTable, cssVariables, tailwindConfig, tailwindTheme };
+return { GAMUT_HUE_STEPS, gamutBoundary, tunerDataFrom, staticValue, usageOf, usageFacts, tokenTrees, usageGuide, guideData, migrationCost, migrationTable, cssVariables, tailwindConfig, tailwindTheme };
 })();
 __lib["zip"] = (function () {
 // Une archive zip sans compression, sans dépendance : de quoi télécharger le paquet de
@@ -6307,7 +6382,10 @@ function contractChecks(data, label = '', { lang = 'en' } = {}) {
   // Seules les méthodes qui visent le barreau de contraste (Fusilier, adapté ou original, et les
   // réglages faits dessus) ont une cible à atteindre ; pour les autres, l'écart est leur nature, pas une faute.
   if (!['fusilier', 'colorshades', 'tuned'].includes(core)) {
-    ok(tag(L('précision de la méthode core', 'core method precision')), L(`sans objet : « ${core} » ne vise pas le barreau de contraste`, `not applicable: « ${core} » does not target the contrast ladder`));
+    // la palette corrigée vise le barreau, mais garde exprès un token à moins de 1 % de sa cible : le plancher sRGB n'est pas sa mesure
+    ok(tag(L('précision de la méthode core', 'core method precision')), core === 'corrected'
+      ? L('sans objet : « corrected » garde un token à moins de 1 % du contraste de son cran, et y amène les autres', 'not applicable: « corrected » keeps a token within 1% of its step\'s contrast and brings the others to it')
+      : L(`sans objet : « ${core} » ne vise pas le barreau de contraste`, `not applicable: « ${core} » does not target the contrast ladder`));
   } else {
     let worstRel = 0, worstLabel = '', worstAbs = 0, floorRel = 0, floorLabel = '';
     for (const r of real) {
@@ -6636,7 +6714,7 @@ function methodRow(data, m) {
 /** Les méthodes comparées. L'existant n'y entre que si des couleurs ont été fournies, au-delà d'une par teinte. */
 function methodTable(data) {
   const supplied = (data.anchorMap || []).length > data.meta.rampCount;
-  return data.methodOrder.filter(m => data.metrics[m] && !['tuned', 'anchored'].includes(m) && (m !== 'existing' || supplied)).map(m => methodRow(data, m));
+  return data.methodOrder.filter(m => data.metrics[m] && !['tuned', 'anchored', 'corrected'].includes(m) && (m !== 'existing' || supplied)).map(m => methodRow(data, m));
 }
 
 /** Sur combien de teintes une paire tient son seuil, avec une méthode, et les couleurs en jeu. */
@@ -7066,6 +7144,7 @@ const { deriveDark, DARK_METHODS } = __lib["dark"];
 const { contrastBudget, profileOnLadder, BELL_CHROMA } = __lib["tune"];
 const { contractChecks } = __lib["contract"];
 const { methodRow } = __lib["explain"];
+const { migrationCost } = __lib["outputs"];
 
 const scaleOf = (data, ramp, m) => {
   const r = data.ramps.find(x => x.name === ramp);
@@ -7085,18 +7164,24 @@ function originGap(data, m = data.meta.coreMethod) {
   return gaps.length ? gaps.reduce((x, y) => x + y, 0) / gaps.length : 0;
 }
 
+const rowOf = (data, m, lang) => {
+  const fails = contractChecks({ ...data, meta: { ...data.meta, coreMethod: m } }, '', { lang }).filter(c => !c.pass && c.area !== 'dark');
+  const migration = migrationCost(data, m);
+  return { method: m, label: data.methods[m].label, holds: fails.length === 0, fails,
+    deltaE: originGap(data, m), crossings: data.metrics[m].interchangeability?.light?.crossingPairs ?? 0, ...(migration ? { migration } : {}) };
+};
+
+/** La palette importée, corrigée (`corrected`), jugée comme une méthode sans en être une ; null si absente. */
+const correctedRow = (data, { lang = 'en' } = {}) => (data.metrics.corrected ? { ...rowOf(data, 'corrected', lang), correction: true } : null);
+
 /**
  * Chaque méthode de génération, avec ce qu'elle donnera à la vérification (contrat du mode
  * clair : le sombre dépend d'un choix suivant). Ordre : Fusilier d'abord (le défaut de Hueladder, une
  * préférence pour des intervalles réguliers), puis celles qui tiennent le contrat, de la plus
- * fidèle à la moins fidèle, puis les autres.
+ * fidèle à la moins fidèle, puis les autres. La palette corrigée n'en fait pas partie (`correctedRow`).
  */
 function compareMethods(data, { lang = 'en' } = {}) {
-  const rows = data.methodOrder.filter(m => !['existing', 'tuned'].includes(m) && data.metrics[m]).map(m => {
-    const fails = contractChecks({ ...data, meta: { ...data.meta, coreMethod: m } }, '', { lang }).filter(c => !c.pass && c.area !== 'dark');
-    return { method: m, label: data.methods[m].label, holds: fails.length === 0, fails,
-      deltaE: originGap(data, m), crossings: data.metrics[m].interchangeability?.light?.crossingPairs ?? 0 };
-  });
+  const rows = data.methodOrder.filter(m => !['existing', 'tuned', 'corrected'].includes(m) && data.metrics[m]).map(m => rowOf(data, m, lang));
   return rows.sort((a, b) => (b.method === 'fusilier') - (a.method === 'fusilier') || b.holds - a.holds
     || (a.holds ? a.deltaE - b.deltaE : a.crossings - b.crossings || a.deltaE - b.deltaE));
 }
@@ -7264,7 +7349,7 @@ function compareDark(data, { background = data.meta.dark?.background || '#121212
   });
 }
 
-return { originGap, compareMethods, diffPresets, defaultDiff, methodDiff, darkScales, darkVerdict, compareDark };
+return { originGap, correctedRow, compareMethods, diffPresets, defaultDiff, methodDiff, darkScales, darkVerdict, compareDark };
 })();
 __lib["pairs"] = (function () {
 // Les paires par état : au-delà des primitives, ce que les composants font des couleurs. Un
@@ -7463,7 +7548,8 @@ const { parseInput, groupItems, slug, normHex } = __lib["import"];
 const { applyNaming, NAMINGS } = __lib["naming"];
 const { buildData } = __lib["build"];
 const { diagnose, describe } = __lib["diagnose"];
-const { compareMethods } = __lib["compare"];
+const { compareMethods, correctedRow } = __lib["compare"];
+const { migrationCost } = __lib["outputs"];
 const { deltaE2000Hex } = __lib["deltae"];
 const { hexToHsl, hexToOklch } = __lib["color"];
 const { distinguishability } = __lib["cvd"];
@@ -7710,7 +7796,10 @@ function decision(audit) {
   const after = { crossings: co.interchangeability?.light?.crossingPairs ?? null, violations: co.violationCount ?? null };
   // garder l'existant se défend s'il ne franchit déjà aucun seuil
   const keep = before.crossings === 0;
+  // combien de tokens bougent à leur propre nom, avec la méthode et avec la palette corrigée (le moins de changements)
+  const cr = core === 'corrected' ? null : correctedRow(data);
   return { core, label: data.methods[core]?.label || core, keep, chosen, fallback, before, after, impact, bands,
+    moves: migrationCost(data, core), corrected: cr && cr.migration ? { holds: cr.holds, ...cr.migration } : null,
     findings: audit.findings.length, structural: audit.findings.filter(f => ['far', 'pair', 'crowd'].includes(f.type)).length };
 }
 
@@ -7789,13 +7878,18 @@ function decisionMarkdown(d, { lang = 'en', brand = '' } = {}) {
   const band = (k, title, text) => (d.bands[k].length ? [`### ${title} — ${d.bands[k].length}`, text, d.bands[k].map(i => `${i.label} ${n(i.meanDE, lang)}`).join(' · '), ''] : []);
   const L = [`# ${brand ? brand + ' — ' : ''}${t('garder ou régénérer ?', 'keep or regenerate?')}`, '',
     `## ${t('Verdict', 'Verdict')}`, '',
+    // la palette corrigée n'est pas une régénération : on la corrige
     d.keep
-      ? t(`La palette actuelle ne franchit aucun seuil à cran égal : la garder se défend. Régénérer avec ${d.label} apporterait la règle écrite dans le nom.`,
-        `The current palette crosses no threshold at equal step: keeping it is defensible. Regenerating with ${d.label} would bring the rule written in the name.`)
-      : t(`Régénérer avec **${d.label}** : ${d.before.crossings ?? '—'} franchissement(s) de seuil aujourd'hui, ${d.after.crossings ?? '—'} après.`,
-        `Regenerate with **${d.label}**: ${d.before.crossings ?? '—'} threshold crossing(s) today, ${d.after.crossings ?? '—'} after.`),
+      ? t(`La palette actuelle ne franchit aucun seuil à cran égal : la garder se défend. ${d.core === 'corrected' ? 'La corriger' : `Régénérer avec ${d.label}`} apporterait la règle écrite dans le nom.`,
+        `The current palette crosses no threshold at equal step: keeping it is defensible. ${d.core === 'corrected' ? 'Correcting it' : `Regenerating with ${d.label}`} would bring the rule written in the name.`)
+      : t(`${d.core === 'corrected' ? 'Corriger la palette' : `Régénérer avec **${d.label}**`} : ${d.before.crossings ?? '—'} franchissement(s) de seuil aujourd'hui, ${d.after.crossings ?? '—'} après.`,
+        `${d.core === 'corrected' ? 'Correct the palette' : `Regenerate with **${d.label}**`}: ${d.before.crossings ?? '—'} threshold crossing(s) today, ${d.after.crossings ?? '—'} after.`),
     d.fallback ? t(`Méthode de repli : ${d.fallback.label} (tient aussi le contrat, écart moyen ΔE ${n(d.fallback.deltaE, lang)}).`, `Fallback method: ${d.fallback.label} (also holds the contract, mean gap ΔE ${n(d.fallback.deltaE, lang)}).`)
       : t('Aucune autre méthode ne tient le contrat : pas de repli sans renoncer à la règle.', 'No other method holds the contract: no fallback without giving up the rule.'),
+    ...(d.moves ? ['', t(`Tokens qui changent à leur propre nom (ce que le code et Figma référencent) : **${d.moves.changed} sur ${d.moves.tokens}** ${d.core === 'corrected' ? 'en corrigeant la palette' : 'avec ' + d.label} (ΔE moyen ${n(d.moves.meanDE, lang)}, max ${n(d.moves.maxDE, lang)}).`,
+      `Tokens that change at their own name (what code and Figma reference): **${d.moves.changed} of ${d.moves.tokens}** ${d.core === 'corrected' ? 'when correcting the palette' : 'with ' + d.label} (mean ΔE ${n(d.moves.meanDE, lang)}, max ${n(d.moves.maxDE, lang)}).`)] : []),
+    ...(d.corrected ? [t(`Ta palette, corrigée (chaque token gardé s'il tient déjà son cran, les autres amenés à son contraste, teinte gardée) : **${d.corrected.changed} sur ${d.corrected.tokens}** changent (ΔE moyen ${n(d.corrected.meanDE, lang)}, max ${n(d.corrected.maxDE, lang)}), ${d.corrected.holds ? 'contrat du mode clair tenu' : 'contrat du mode clair non tenu'}. Pour l'adopter : \`coreMethod: "corrected"\`.`,
+      `Your palette, corrected (each token kept if it already holds its step, the others brought to its contrast, hue kept): **${d.corrected.changed} of ${d.corrected.tokens}** change (mean ΔE ${n(d.corrected.meanDE, lang)}, max ${n(d.corrected.maxDE, lang)}), ${d.corrected.holds ? 'light-mode contract held' : 'light-mode contract not held'}. To adopt it: \`coreMethod: "corrected"\`.`)] : []),
     '', `## ${t('Ce que ça bouge, famille par famille', 'What it moves, family by family')}`, '',
     ...band('invisible', t('Lifting quasi invisible', 'Near-invisible lift'), t('ΔE moyen sous 7 : bascule sans risque pour la perception de la marque.', 'Mean ΔE under 7: switch with no risk to brand perception.')),
     ...band('perceptible', t('Changement perceptible', 'Noticeable change'), t('ΔE de 7 à 15 : visible à l\'œil averti, le prix normal de la garantie.', 'ΔE 7 to 15: visible to a trained eye, the normal price of the guarantee.')),
@@ -8123,7 +8217,7 @@ const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(
 // Le libellé d'un swatch suit la règle affichée : blanc dès que le blanc tient AA, sinon la
 // couleur d'encre la plus contrastée. Ainsi « texte blanc lisible dès le 500 » se voit.
 const ink = hex => (contrast(hex, '#ffffff') >= 4.5 ? '#ffffff' : contrast(hex, '#000000') >= contrast(hex, '#ffffff') ? '#000000' : '#ffffff');
-const { originGap, darkScales, darkVerdict, compareMethods, methodDiff, diffPresets, defaultDiff } = __lib.compare;
+const { originGap, darkScales, darkVerdict, compareMethods, methodDiff, diffPresets, defaultDiff, correctedRow } = __lib.compare;
 const { slug } = __lib.import;
 
 // ================================================================ langue
@@ -8335,7 +8429,11 @@ const I18N = {
       easing: ['Interpolation Lab (chroma.js)', 'Interpolation blanc → seed → noir : douce, sans garantie.'],
       curves: ['Courbes par canal (L, C, H)', 'Clarté, éclat et teinte suivent chacun leur courbe autour du seed : belle, sans garantie.'],
       tailwind: ['Tailwind — palette dessinée', 'La famille Tailwind la plus proche : témoin d\'une palette faite à la main.'],
+      corrected: ['Ta palette, corrigée', 'Chaque token gardé s\'il tient déjà le contraste de son cran ; les autres y sont amenés, teinte et éclat gardés ; les crans sans token viennent du Fusilier adapté. Le moins de tokens changés possible.'],
     },
+    corrH: 'Pas une méthode : ta palette, corrigée', keptN: (k, n) => k + '/' + n + ' gardés',
+    genCorr: (h, k, n, f, kf) => 'Ta palette, corrigée, ' + (h ? 'tient' : 'ne tient pas') + ' le contrat en changeant <b>' + k + ' token' + (k > 1 ? 's' : '') + ' sur ' + n + '</b> à leur propre nom (' + f + ' en change ' + kf + ').',
+    briefKept: 'Gardés : les tokens dont la valeur ne change pas à leur propre nom (ΔE sous 1), ce que la migration épargne dans le code et dans Figma.',
     baseClick: 'cliquer pour en faire la base', baseLegend: 'La couleur marquée « base » donne sa teinte et son éclat à tout le nuancier. Quand un nuancier a plusieurs couleurs, clique celle qui doit servir de base.',
     assume: 'Accepter l\'exception', unassume: 'Retirer l\'exception', assumedN: n => plural(n, 'exception acceptée', 'exceptions acceptées'),
     verKept: (two, n) => '≈ Contrat tenu dans ' + (two ? 'les deux modes' : 'le mode clair') + ', sauf ' + plural(n, 'exception acceptée', 'exceptions acceptées'),
@@ -8586,7 +8684,11 @@ const I18N = {
       easing: ['Lab interpolation (chroma.js)', 'White → seed → black interpolation: smooth, no guarantee.'],
       curves: ['Per-channel curves (L, C, H)', 'Lightness, chroma and hue each follow their own curve around the seed: pleasing, no guarantee.'],
       tailwind: ['Tailwind — hand-drawn palette', 'The closest Tailwind family: a witness of a hand-made palette.'],
+      corrected: ['Your palette, corrected', 'Each token kept when it already holds its step\'s contrast; the others are brought to it, hue and chroma kept; steps without a token come from the adapted Fusilier. As few tokens changed as possible.'],
     },
+    corrH: 'Not a method: your palette, corrected', keptN: (k, n) => k + '/' + n + ' kept',
+    genCorr: (h, k, n, f, kf) => 'Your palette, corrected, ' + (h ? 'holds' : 'does not hold') + ' the contract by changing <b>' + k + ' of ' + n + ' token' + (n > 1 ? 's' : '') + '</b> at their own name (' + f + ' changes ' + kf + ').',
+    briefKept: 'Kept: the tokens whose value does not change at their own name (ΔE under 1), what the migration spares in code and in Figma.',
     baseClick: 'click to make it the base', baseLegend: 'The colour marked “base” gives its hue and vividness to the whole ramp. When a ramp has several colours, click the one that should be the base.',
     assume: 'Accept this exception', unassume: 'Remove the exception', assumedN: n => plural(n, 'accepted exception', 'accepted exceptions'),
     verKept: (two, n) => '≈ Contract held in ' + (two ? 'both modes' : 'light mode') + ', except ' + plural(n, 'accepted exception', 'accepted exceptions'),
@@ -9313,8 +9415,10 @@ VIEWS.generate = () => {
   const audit = state.door === 'audit';
   // Ce que chaque méthode donnera à l'étape Vérifier, annoncé ici, au moment du choix : le
   // contrat du mode clair (le sombre dépend encore de l'étape 5). Mêmes contrôles que check.mjs.
-  const cmp = Object.fromEntries(compareMethods(data, { lang }).map(r => [r.method, r]));
-  const methods = Object.keys(cmp);
+  // depuis une palette importée, la palette corrigée est jugée comme les méthodes, mais montrée à part : ce n'en est pas une
+  const corr = audit ? correctedRow(data, { lang }) : null;
+  const cmp = Object.fromEntries([...compareMethods(data, { lang }), ...(corr ? [corr] : [])].map(r => [r.method, r]));
+  const methods = Object.keys(cmp).filter(m => m !== 'corrected');
   const deOf = m => (cmp[m] ? cmp[m].deltaE : originGap(data, m));
   const cross = m => data.metrics[m].interchangeability?.light?.crossingPairs ?? 0;
   const contractFails = m => cmp[m].fails;
@@ -9325,16 +9429,19 @@ VIEWS.generate = () => {
 
   // ---- 1. l'information : ce que chaque méthode donne sur ces couleurs
   const verdict = t('genVerdict', holders.length, methods.length, methodLabel('fusilier'), holds('fusilier'), num(deOf('fusilier')), audit)
-    + (audit && data.metrics.anchored ? ' ' + t('genKeep', cross('anchored')) : '');
-  const brief = methods.map(m => {
-    const c = cross(m);
+    + (audit && data.metrics.anchored ? ' ' + t('genKeep', cross('anchored')) : '')
+    + (corr && corr.migration ? ' ' + t('genCorr', corr.holds, corr.migration.changed, corr.migration.tokens, methodLabel('fusilier'), cmp.fusilier.migration.changed) : '');
+  // gardés : les tokens dont la valeur ne change pas à leur propre nom (lib/outputs.mjs, migrationCost)
+  const briefOf = m => {
+    const mig = audit && cmp[m].migration;
     return `<button class="brief${m === state.method ? ' on' : ''}" data-m="${m}" aria-pressed="${m === state.method}">
       <span class="bn"><b>${esc(methodLabel(m))}</b>${m === 'fusilier' ? '<span class="reco">' + t('byDefault') + '</span>' : ''}<small>${esc((I18N[lang].methods[m] || [, ''])[1])}</small></span>
       <span class="br">${rampRow(scaleOf(data, brandRamp, 'light', m), steps, { slim: true })}</span>
       <span class="bv ${holds(m) ? 'ok' : 'bad'}" title="${esc(contractFails(m).map(f => f.label + ' — ' + f.detail).join('\n'))}">${holds(m) ? '✓ ' + t('ruleHeld') : '✗ ' + esc(contractFails(m).map(plainCheck).slice(0, 2).join(' · ')) + (contractFails(m).length > 2 ? ' · +' + (contractFails(m).length - 2) : '')}</span>
-      <span class="bd">ΔE ${num(deOf(m))}</span>
+      <span class="bd">ΔE ${num(deOf(m))}${mig ? '<small>' + t('keptN', mig.kept, mig.tokens) + '</small>' : ''}</span>
     </button>`;
-  }).join('');
+  };
+  const brief = methods.map(briefOf).join('');
 
   // ---- 2. le résultat de la décision : tout le système avec la méthode choisie
   const keepBox = r => (audit && !r.derived ? '<label class="row" style="gap:4px;font-size:12.5px"><input type="checkbox" data-keep="' + esc(r.name) + '"' + (stateRamp(r.name) && stateRamp(r.name).method === 'anchored' ? ' checked' : '') + '>' + t('keepRamp') + '</label>' : '');
@@ -9344,10 +9451,11 @@ VIEWS.generate = () => {
   $('main').innerHTML = head(t('genH', audit), t('genLead')) + `
     <div class="panel">
       <p style="font-size:16px">${verdict}</p>
-      <div class="row"><p class="muted" style="font-size:13px;flex:1;min-width:260px">${t('briefLegend')}</p><button id="report">${t('report')}</button></div>
+      <div class="row"><p class="muted" style="font-size:13px;flex:1;min-width:260px">${t('briefLegend')}${corr ? ' ' + t('briefKept') : ''}</p><button id="report">${t('report')}</button></div>
       <div class="briefs">${brief}</div>
+      ${corr ? '<div class="corr"><span class="label">' + t('corrH') + '</span>' + briefOf('corrected') + '</div>' : ''}
     </div>
-    ${diffPanel(data, steps, methods, { choose: true })}
+    ${diffPanel(data, steps, corr ? [...methods, 'corrected'] : methods, { choose: true })}
     ${nTuned ? '<p class="muted" style="font-size:13.5px">' + t('tunedWarn', nTuned) + '</p>' : ''}
     <div class="panel">
       <div class="ramp-lab"><h3>${t('sysWith')} ${esc(methodLabel(state.method))}</h3><span>${t('wbLegend')}</span></div>

@@ -222,7 +222,10 @@ export function contractChecks(data, label = '', { lang = 'en' } = {}) {
   // Seules les méthodes qui visent le barreau de contraste (Fusilier, adapté ou original, et les
   // réglages faits dessus) ont une cible à atteindre ; pour les autres, l'écart est leur nature, pas une faute.
   if (!['fusilier', 'colorshades', 'tuned'].includes(core)) {
-    ok(tag(L('précision de la méthode core', 'core method precision')), L(`sans objet : « ${core} » ne vise pas le barreau de contraste`, `not applicable: « ${core} » does not target the contrast ladder`));
+    // la palette corrigée vise le barreau, mais garde exprès un token à moins de 1 % de sa cible : le plancher sRGB n'est pas sa mesure
+    ok(tag(L('précision de la méthode core', 'core method precision')), core === 'corrected'
+      ? L('sans objet : « corrected » garde un token à moins de 1 % du contraste de son cran, et y amène les autres', 'not applicable: « corrected » keeps a token within 1% of its step\'s contrast and brings the others to it')
+      : L(`sans objet : « ${core} » ne vise pas le barreau de contraste`, `not applicable: « ${core} » does not target the contrast ladder`));
   } else {
     let worstRel = 0, worstLabel = '', worstAbs = 0, floorRel = 0, floorLabel = '';
     for (const r of real) {

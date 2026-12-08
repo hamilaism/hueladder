@@ -9,6 +9,7 @@ import { deriveDark, DARK_METHODS } from './dark.mjs';
 import { contrastBudget, profileOnLadder, BELL_CHROMA } from './tune.mjs';
 import { contractChecks } from './contract.mjs';
 import { methodRow } from './explain.mjs';
+import { migrationCost } from './outputs.mjs';
 
 const scaleOf = (data, ramp, m) => {
   const r = data.ramps.find(x => x.name === ramp);
@@ -28,18 +29,24 @@ export function originGap(data, m = data.meta.coreMethod) {
   return gaps.length ? gaps.reduce((x, y) => x + y, 0) / gaps.length : 0;
 }
 
+const rowOf = (data, m, lang) => {
+  const fails = contractChecks({ ...data, meta: { ...data.meta, coreMethod: m } }, '', { lang }).filter(c => !c.pass && c.area !== 'dark');
+  const migration = migrationCost(data, m);
+  return { method: m, label: data.methods[m].label, holds: fails.length === 0, fails,
+    deltaE: originGap(data, m), crossings: data.metrics[m].interchangeability?.light?.crossingPairs ?? 0, ...(migration ? { migration } : {}) };
+};
+
+/** La palette importée, corrigée (`corrected`), jugée comme une méthode sans en être une ; null si absente. */
+export const correctedRow = (data, { lang = 'en' } = {}) => (data.metrics.corrected ? { ...rowOf(data, 'corrected', lang), correction: true } : null);
+
 /**
  * Chaque méthode de génération, avec ce qu'elle donnera à la vérification (contrat du mode
  * clair : le sombre dépend d'un choix suivant). Ordre : Fusilier d'abord (le défaut de Hueladder, une
  * préférence pour des intervalles réguliers), puis celles qui tiennent le contrat, de la plus
- * fidèle à la moins fidèle, puis les autres.
+ * fidèle à la moins fidèle, puis les autres. La palette corrigée n'en fait pas partie (`correctedRow`).
  */
 export function compareMethods(data, { lang = 'en' } = {}) {
-  const rows = data.methodOrder.filter(m => !['existing', 'tuned'].includes(m) && data.metrics[m]).map(m => {
-    const fails = contractChecks({ ...data, meta: { ...data.meta, coreMethod: m } }, '', { lang }).filter(c => !c.pass && c.area !== 'dark');
-    return { method: m, label: data.methods[m].label, holds: fails.length === 0, fails,
-      deltaE: originGap(data, m), crossings: data.metrics[m].interchangeability?.light?.crossingPairs ?? 0 };
-  });
+  const rows = data.methodOrder.filter(m => !['existing', 'tuned', 'corrected'].includes(m) && data.metrics[m]).map(m => rowOf(data, m, lang));
   return rows.sort((a, b) => (b.method === 'fusilier') - (a.method === 'fusilier') || b.holds - a.holds
     || (a.holds ? a.deltaE - b.deltaE : a.crossings - b.crossings || a.deltaE - b.deltaE));
 }

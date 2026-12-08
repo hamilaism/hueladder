@@ -271,13 +271,14 @@
   .toast.on { opacity: 1; }
   /* résumé des méthodes : la liste où l'on choisit */
   .briefs { display: grid; gap: 4px; }
-  .brief { display: grid; grid-template-columns: minmax(180px, 1.2fr) minmax(0, 1.6fr) 150px 70px; gap: 14px; align-items: center; text-align: left;
+  .brief { display: grid; grid-template-columns: minmax(180px, 1.2fr) minmax(0, 1.6fr) 150px 92px; gap: 14px; align-items: center; text-align: left;
            border: 1px solid var(--line); border-radius: 9px; padding: 8px 12px; background: var(--paper); }
   .brief.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
   .brief .bn b { font-size: 14px; } .brief .bn small { display: block; font-size: 12px; color: var(--muted); font-weight: 400; line-height: 1.35; }
   .brief .br .ramp .sw { height: 18px; padding: 0; } .brief .br .ramp .sw span, .brief .br .ramp .sw small { display: none; }
   .brief .bv { font: 600 12.5px/1.2 var(--mono); } .brief .bv.ok { color: var(--ok); } .brief .bv.bad { color: var(--bad); }
-  .brief .bd { font: 500 12.5px/1 var(--mono); color: var(--muted); text-align: right; }
+  .brief .bd { font: 500 12.5px/1 var(--mono); color: var(--muted); text-align: right; } .brief .bd small { display: block; margin-top: 5px; }
+  .corr { display: grid; gap: 4px; margin-top: 12px; }
   @media (max-width: 760px) { .brief { grid-template-columns: 1fr 1fr; } .brief .bn, .brief .br { grid-column: 1 / -1; } }
   details.panel > summary { cursor: pointer; list-style: revert; }
   .thesis { font-size: 16px; font-weight: 600; max-width: 72ch; }
@@ -395,7 +396,7 @@ const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(
 // Le libellé d'un swatch suit la règle affichée : blanc dès que le blanc tient AA, sinon la
 // couleur d'encre la plus contrastée. Ainsi « texte blanc lisible dès le 500 » se voit.
 const ink = hex => (contrast(hex, '#ffffff') >= 4.5 ? '#ffffff' : contrast(hex, '#000000') >= contrast(hex, '#ffffff') ? '#000000' : '#ffffff');
-const { originGap, darkScales, darkVerdict, compareMethods, methodDiff, diffPresets, defaultDiff } = __lib.compare;
+const { originGap, darkScales, darkVerdict, compareMethods, methodDiff, diffPresets, defaultDiff, correctedRow } = __lib.compare;
 const { slug } = __lib.import;
 
 // ================================================================ langue
@@ -607,7 +608,11 @@ const I18N = {
       easing: ['Interpolation Lab (chroma.js)', 'Interpolation blanc → seed → noir : douce, sans garantie.'],
       curves: ['Courbes par canal (L, C, H)', 'Clarté, éclat et teinte suivent chacun leur courbe autour du seed : belle, sans garantie.'],
       tailwind: ['Tailwind — palette dessinée', 'La famille Tailwind la plus proche : témoin d\'une palette faite à la main.'],
+      corrected: ['Ta palette, corrigée', 'Chaque token gardé s\'il tient déjà le contraste de son cran ; les autres y sont amenés, teinte et éclat gardés ; les crans sans token viennent du Fusilier adapté. Le moins de tokens changés possible.'],
     },
+    corrH: 'Pas une méthode : ta palette, corrigée', keptN: (k, n) => k + '/' + n + ' gardés',
+    genCorr: (h, k, n, f, kf) => 'Ta palette, corrigée, ' + (h ? 'tient' : 'ne tient pas') + ' le contrat en changeant <b>' + k + ' token' + (k > 1 ? 's' : '') + ' sur ' + n + '</b> à leur propre nom (' + f + ' en change ' + kf + ').',
+    briefKept: 'Gardés : les tokens dont la valeur ne change pas à leur propre nom (ΔE sous 1), ce que la migration épargne dans le code et dans Figma.',
     baseClick: 'cliquer pour en faire la base', baseLegend: 'La couleur marquée « base » donne sa teinte et son éclat à tout le nuancier. Quand un nuancier a plusieurs couleurs, clique celle qui doit servir de base.',
     assume: 'Accepter l\'exception', unassume: 'Retirer l\'exception', assumedN: n => plural(n, 'exception acceptée', 'exceptions acceptées'),
     verKept: (two, n) => '≈ Contrat tenu dans ' + (two ? 'les deux modes' : 'le mode clair') + ', sauf ' + plural(n, 'exception acceptée', 'exceptions acceptées'),
@@ -858,7 +863,11 @@ const I18N = {
       easing: ['Lab interpolation (chroma.js)', 'White → seed → black interpolation: smooth, no guarantee.'],
       curves: ['Per-channel curves (L, C, H)', 'Lightness, chroma and hue each follow their own curve around the seed: pleasing, no guarantee.'],
       tailwind: ['Tailwind — hand-drawn palette', 'The closest Tailwind family: a witness of a hand-made palette.'],
+      corrected: ['Your palette, corrected', 'Each token kept when it already holds its step\'s contrast; the others are brought to it, hue and chroma kept; steps without a token come from the adapted Fusilier. As few tokens changed as possible.'],
     },
+    corrH: 'Not a method: your palette, corrected', keptN: (k, n) => k + '/' + n + ' kept',
+    genCorr: (h, k, n, f, kf) => 'Your palette, corrected, ' + (h ? 'holds' : 'does not hold') + ' the contract by changing <b>' + k + ' of ' + n + ' token' + (n > 1 ? 's' : '') + '</b> at their own name (' + f + ' changes ' + kf + ').',
+    briefKept: 'Kept: the tokens whose value does not change at their own name (ΔE under 1), what the migration spares in code and in Figma.',
     baseClick: 'click to make it the base', baseLegend: 'The colour marked “base” gives its hue and vividness to the whole ramp. When a ramp has several colours, click the one that should be the base.',
     assume: 'Accept this exception', unassume: 'Remove the exception', assumedN: n => plural(n, 'accepted exception', 'accepted exceptions'),
     verKept: (two, n) => '≈ Contract held in ' + (two ? 'both modes' : 'light mode') + ', except ' + plural(n, 'accepted exception', 'accepted exceptions'),
@@ -1585,8 +1594,10 @@ VIEWS.generate = () => {
   const audit = state.door === 'audit';
   // Ce que chaque méthode donnera à l'étape Vérifier, annoncé ici, au moment du choix : le
   // contrat du mode clair (le sombre dépend encore de l'étape 5). Mêmes contrôles que check.mjs.
-  const cmp = Object.fromEntries(compareMethods(data, { lang }).map(r => [r.method, r]));
-  const methods = Object.keys(cmp);
+  // depuis une palette importée, la palette corrigée est jugée comme les méthodes, mais montrée à part : ce n'en est pas une
+  const corr = audit ? correctedRow(data, { lang }) : null;
+  const cmp = Object.fromEntries([...compareMethods(data, { lang }), ...(corr ? [corr] : [])].map(r => [r.method, r]));
+  const methods = Object.keys(cmp).filter(m => m !== 'corrected');
   const deOf = m => (cmp[m] ? cmp[m].deltaE : originGap(data, m));
   const cross = m => data.metrics[m].interchangeability?.light?.crossingPairs ?? 0;
   const contractFails = m => cmp[m].fails;
@@ -1597,16 +1608,19 @@ VIEWS.generate = () => {
 
   // ---- 1. l'information : ce que chaque méthode donne sur ces couleurs
   const verdict = t('genVerdict', holders.length, methods.length, methodLabel('fusilier'), holds('fusilier'), num(deOf('fusilier')), audit)
-    + (audit && data.metrics.anchored ? ' ' + t('genKeep', cross('anchored')) : '');
-  const brief = methods.map(m => {
-    const c = cross(m);
+    + (audit && data.metrics.anchored ? ' ' + t('genKeep', cross('anchored')) : '')
+    + (corr && corr.migration ? ' ' + t('genCorr', corr.holds, corr.migration.changed, corr.migration.tokens, methodLabel('fusilier'), cmp.fusilier.migration.changed) : '');
+  // gardés : les tokens dont la valeur ne change pas à leur propre nom (lib/outputs.mjs, migrationCost)
+  const briefOf = m => {
+    const mig = audit && cmp[m].migration;
     return `<button class="brief${m === state.method ? ' on' : ''}" data-m="${m}" aria-pressed="${m === state.method}">
       <span class="bn"><b>${esc(methodLabel(m))}</b>${m === 'fusilier' ? '<span class="reco">' + t('byDefault') + '</span>' : ''}<small>${esc((I18N[lang].methods[m] || [, ''])[1])}</small></span>
       <span class="br">${rampRow(scaleOf(data, brandRamp, 'light', m), steps, { slim: true })}</span>
       <span class="bv ${holds(m) ? 'ok' : 'bad'}" title="${esc(contractFails(m).map(f => f.label + ' — ' + f.detail).join('\n'))}">${holds(m) ? '✓ ' + t('ruleHeld') : '✗ ' + esc(contractFails(m).map(plainCheck).slice(0, 2).join(' · ')) + (contractFails(m).length > 2 ? ' · +' + (contractFails(m).length - 2) : '')}</span>
-      <span class="bd">ΔE ${num(deOf(m))}</span>
+      <span class="bd">ΔE ${num(deOf(m))}${mig ? '<small>' + t('keptN', mig.kept, mig.tokens) + '</small>' : ''}</span>
     </button>`;
-  }).join('');
+  };
+  const brief = methods.map(briefOf).join('');
 
   // ---- 2. le résultat de la décision : tout le système avec la méthode choisie
   const keepBox = r => (audit && !r.derived ? '<label class="row" style="gap:4px;font-size:12.5px"><input type="checkbox" data-keep="' + esc(r.name) + '"' + (stateRamp(r.name) && stateRamp(r.name).method === 'anchored' ? ' checked' : '') + '>' + t('keepRamp') + '</label>' : '');
@@ -1616,10 +1630,11 @@ VIEWS.generate = () => {
   $('main').innerHTML = head(t('genH', audit), t('genLead')) + `
     <div class="panel">
       <p style="font-size:16px">${verdict}</p>
-      <div class="row"><p class="muted" style="font-size:13px;flex:1;min-width:260px">${t('briefLegend')}</p><button id="report">${t('report')}</button></div>
+      <div class="row"><p class="muted" style="font-size:13px;flex:1;min-width:260px">${t('briefLegend')}${corr ? ' ' + t('briefKept') : ''}</p><button id="report">${t('report')}</button></div>
       <div class="briefs">${brief}</div>
+      ${corr ? '<div class="corr"><span class="label">' + t('corrH') + '</span>' + briefOf('corrected') + '</div>' : ''}
     </div>
-    ${diffPanel(data, steps, methods, { choose: true })}
+    ${diffPanel(data, steps, corr ? [...methods, 'corrected'] : methods, { choose: true })}
     ${nTuned ? '<p class="muted" style="font-size:13.5px">' + t('tunedWarn', nTuned) + '</p>' : ''}
     <div class="panel">
       <div class="ramp-lab"><h3>${t('sysWith')} ${esc(methodLabel(state.method))}</h3><span>${t('wbLegend')}</span></div>

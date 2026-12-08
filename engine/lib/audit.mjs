@@ -8,7 +8,8 @@ import { parseInput, groupItems, slug, normHex } from './import.mjs';
 import { applyNaming, NAMINGS } from './naming.mjs';
 import { buildData } from './build.mjs';
 import { diagnose, describe } from './diagnose.mjs';
-import { compareMethods } from './compare.mjs';
+import { compareMethods, correctedRow } from './compare.mjs';
+import { migrationCost } from './outputs.mjs';
 import { deltaE2000Hex } from './deltae.mjs';
 import { hexToHsl, hexToOklch } from './color.mjs';
 import { distinguishability } from './cvd.mjs';
@@ -255,7 +256,10 @@ export function decision(audit) {
   const after = { crossings: co.interchangeability?.light?.crossingPairs ?? null, violations: co.violationCount ?? null };
   // garder l'existant se défend s'il ne franchit déjà aucun seuil
   const keep = before.crossings === 0;
+  // combien de tokens bougent à leur propre nom, avec la méthode et avec la palette corrigée (le moins de changements)
+  const cr = core === 'corrected' ? null : correctedRow(data);
   return { core, label: data.methods[core]?.label || core, keep, chosen, fallback, before, after, impact, bands,
+    moves: migrationCost(data, core), corrected: cr && cr.migration ? { holds: cr.holds, ...cr.migration } : null,
     findings: audit.findings.length, structural: audit.findings.filter(f => ['far', 'pair', 'crowd'].includes(f.type)).length };
 }
 
@@ -334,13 +338,18 @@ export function decisionMarkdown(d, { lang = 'en', brand = '' } = {}) {
   const band = (k, title, text) => (d.bands[k].length ? [`### ${title} — ${d.bands[k].length}`, text, d.bands[k].map(i => `${i.label} ${n(i.meanDE, lang)}`).join(' · '), ''] : []);
   const L = [`# ${brand ? brand + ' — ' : ''}${t('garder ou régénérer ?', 'keep or regenerate?')}`, '',
     `## ${t('Verdict', 'Verdict')}`, '',
+    // la palette corrigée n'est pas une régénération : on la corrige
     d.keep
-      ? t(`La palette actuelle ne franchit aucun seuil à cran égal : la garder se défend. Régénérer avec ${d.label} apporterait la règle écrite dans le nom.`,
-        `The current palette crosses no threshold at equal step: keeping it is defensible. Regenerating with ${d.label} would bring the rule written in the name.`)
-      : t(`Régénérer avec **${d.label}** : ${d.before.crossings ?? '—'} franchissement(s) de seuil aujourd'hui, ${d.after.crossings ?? '—'} après.`,
-        `Regenerate with **${d.label}**: ${d.before.crossings ?? '—'} threshold crossing(s) today, ${d.after.crossings ?? '—'} after.`),
+      ? t(`La palette actuelle ne franchit aucun seuil à cran égal : la garder se défend. ${d.core === 'corrected' ? 'La corriger' : `Régénérer avec ${d.label}`} apporterait la règle écrite dans le nom.`,
+        `The current palette crosses no threshold at equal step: keeping it is defensible. ${d.core === 'corrected' ? 'Correcting it' : `Regenerating with ${d.label}`} would bring the rule written in the name.`)
+      : t(`${d.core === 'corrected' ? 'Corriger la palette' : `Régénérer avec **${d.label}**`} : ${d.before.crossings ?? '—'} franchissement(s) de seuil aujourd'hui, ${d.after.crossings ?? '—'} après.`,
+        `${d.core === 'corrected' ? 'Correct the palette' : `Regenerate with **${d.label}**`}: ${d.before.crossings ?? '—'} threshold crossing(s) today, ${d.after.crossings ?? '—'} after.`),
     d.fallback ? t(`Méthode de repli : ${d.fallback.label} (tient aussi le contrat, écart moyen ΔE ${n(d.fallback.deltaE, lang)}).`, `Fallback method: ${d.fallback.label} (also holds the contract, mean gap ΔE ${n(d.fallback.deltaE, lang)}).`)
       : t('Aucune autre méthode ne tient le contrat : pas de repli sans renoncer à la règle.', 'No other method holds the contract: no fallback without giving up the rule.'),
+    ...(d.moves ? ['', t(`Tokens qui changent à leur propre nom (ce que le code et Figma référencent) : **${d.moves.changed} sur ${d.moves.tokens}** ${d.core === 'corrected' ? 'en corrigeant la palette' : 'avec ' + d.label} (ΔE moyen ${n(d.moves.meanDE, lang)}, max ${n(d.moves.maxDE, lang)}).`,
+      `Tokens that change at their own name (what code and Figma reference): **${d.moves.changed} of ${d.moves.tokens}** ${d.core === 'corrected' ? 'when correcting the palette' : 'with ' + d.label} (mean ΔE ${n(d.moves.meanDE, lang)}, max ${n(d.moves.maxDE, lang)}).`)] : []),
+    ...(d.corrected ? [t(`Ta palette, corrigée (chaque token gardé s'il tient déjà son cran, les autres amenés à son contraste, teinte gardée) : **${d.corrected.changed} sur ${d.corrected.tokens}** changent (ΔE moyen ${n(d.corrected.meanDE, lang)}, max ${n(d.corrected.maxDE, lang)}), ${d.corrected.holds ? 'contrat du mode clair tenu' : 'contrat du mode clair non tenu'}. Pour l'adopter : \`coreMethod: "corrected"\`.`,
+      `Your palette, corrected (each token kept if it already holds its step, the others brought to its contrast, hue kept): **${d.corrected.changed} of ${d.corrected.tokens}** change (mean ΔE ${n(d.corrected.meanDE, lang)}, max ${n(d.corrected.maxDE, lang)}), ${d.corrected.holds ? 'light-mode contract held' : 'light-mode contract not held'}. To adopt it: \`coreMethod: "corrected"\`.`)] : []),
     '', `## ${t('Ce que ça bouge, famille par famille', 'What it moves, family by family')}`, '',
     ...band('invisible', t('Lifting quasi invisible', 'Near-invisible lift'), t('ΔE moyen sous 7 : bascule sans risque pour la perception de la marque.', 'Mean ΔE under 7: switch with no risk to brand perception.')),
     ...band('perceptible', t('Changement perceptible', 'Noticeable change'), t('ΔE de 7 à 15 : visible à l\'œil averti, le prix normal de la garantie.', 'ΔE 7 to 15: visible to a trained eye, the normal price of the guarantee.')),

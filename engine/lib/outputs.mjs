@@ -4,6 +4,7 @@
 import { relativeLuminance, contrast } from './color.mjs';
 import { ruleWords } from './naming.mjs';
 import { maxChromaAtLuminance } from './tune.mjs';
+import { deltaE2000Hex } from './deltae.mjs';
 
 export const GAMUT_HUE_STEPS = 72;   // frontière du gamut échantillonnée tous les 5°
 
@@ -362,6 +363,24 @@ export function guideData(spec, data) {
 // ---------------------------------------------------------------- table de migration
 
 /**
+ * Ce que coûte une méthode à une palette déjà livrée : chaque token relu **à son propre nom** (le
+ * cran que l'équipe appelle ainsi, celui que le code et Figma référencent), à défaut — un nom de
+ * rôle comme « default » — au cran où son contraste le pose. Gardé : ΔE2000 sous 1, comme
+ * « inchangée » dans la table. Null sans couleur existante.
+ */
+export function migrationCost(data, m) {
+  const steps = data.meta.steps;
+  const des = data.anchorMap.map(a => {
+    const i = steps.indexOf(steps.includes(a.role) ? a.role : a.placedStep);
+    const h = i < 0 ? null : data.ramps.find(r => r.name === a.ramp).colors[m]?.[i];
+    return h ? deltaE2000Hex(a.hex, h) : null;
+  }).filter(x => x !== null);
+  if (!data.methods.existing || !des.length) return null;
+  const kept = des.filter(d => d < 1).length, r1 = x => Math.round(x * 10) / 10;
+  return { tokens: des.length, kept, changed: des.length - kept, meanDE: r1(des.reduce((x, y) => x + y, 0) / des.length), maxDE: r1(Math.max(...des)) };
+}
+
+/**
  * Avant / après : chaque couleur existante, ce qu'elle devient, de combien elle bouge et
  * pourquoi. C'est le document qui sert à migrer une base de code et à le faire accepter.
  */
@@ -392,6 +411,10 @@ export function migrationTable(spec, data, { lang = spec.lang || 'en' } = {}) {
   }
   L.push('', T(`${renamed} couleur(s) changent de nom, ${moved} sont ajustées, ${far} n'ont pas d'équivalent, les autres restent en place.`,
     `${renamed} colour(s) change name, ${moved} are adjusted, ${far} have no equivalent, the others stay put.`));
+  // le chiffre qui coûte une migration : les tokens dont la valeur change sous le nom que le code référence
+  const mc = migrationCost(data, core);
+  if (mc) L.push('', T(`À leur propre nom (ce que le code et Figma référencent) : ${mc.kept} token(s) sur ${mc.tokens} gardent leur valeur, ${mc.changed} changent (ΔE moyen ${d(mc.meanDE)}, max ${d(mc.maxDE)}).`,
+    `At their own name (what code and Figma reference): ${mc.kept} of ${mc.tokens} token(s) keep their value, ${mc.changed} change (mean ΔE ${d(mc.meanDE)}, max ${d(mc.maxDE)}).`));
   const worst = gaps.filter(g => g.de >= 1).sort((x, y) => y.de - x.de).slice(0, 5);
   if (worst.length) L.push('', T('Les plus grands écarts : ', 'The largest gaps: ') + worst.map(g => `${g.name} (ΔE ${d(g.de)})`).join(', ') + '.');
   if ((spec.notes || []).length) L.push('', `## ${T('Exceptions documentées', 'Documented exceptions')}`, '', ...spec.notes.map(n => `- ${n}`));
