@@ -24,7 +24,7 @@ function step(title) { console.log(`\n\x1b[1m${title}\x1b[0m`); }
 
 // ---------------------------------------------------------------- 1. colorimétrie
 step('1 · Colorimétrie — vecteurs de test publiés');
-for (const mod of ['deltae', 'apca', 'cam16', 'leonardo', 'colorshades', 'tune', 'analysis', 'crans', 'naming', 'dark', 'audit', 'options', 'modes', 'corrected']) {
+for (const mod of ['deltae', 'apca', 'cam16', 'leonardo', 'colorshades', 'tune', 'analysis', 'crans', 'naming', 'dark', 'audit', 'options', 'modes', 'corrected', 'diagnose']) {
   try {
     execFileSync('node', [join(HERE, 'lib', `${mod}.test.mjs`)], { stdio: 'pipe' });
     ok(`lib/${mod}.test.mjs`);
@@ -292,6 +292,13 @@ step('3 ter · hueladder.mjs — les gestes du studio, pour un agent');
     ev.slice(0, -1).every(r => r.migration && r.migration.tokens === 3 && !r.correction) && last.method === 'corrected' && last.correction && last.holds
       && JSON.parse(readFileSync(join(dir, 'old.json'), 'utf8')).coreMethod === 'corrected' && JSON.parse(hueladder('check', 'old.json', '--json')).every(c => c.pass)
       ? ok(`compare : tokens gardés à leur nom par méthode, palette corrigée à part (${last.migration.changed}/3 changent, contrat tenu), --write corrected l'adopte`) : ko('compare corrected', JSON.stringify(last));
+    // une couleur imposée à un cran : son coût, trois sorties, et « coût accepté » écrit la spec et le guide
+    const xc = JSON.parse(hueladder('exception', 'acme.json', 'acme', '500', '#ff5a00', '--json'));
+    hueladder('exception', 'acme.json', 'acme', '500', '#ff5a00', '--choose', String(xc.options[2].action + 1), '--out', 'kept.json');
+    const kj = JSON.parse(readFileSync(join(dir, 'kept.json'), 'utf8'));
+    xc.options.length === 3 && xc.cost.modes[0].pairs.length > 0 && kj.coreMethod === 'tuned' && kj.ramps[0].tuned['500'] === '#ff5a00' && kj.accepted[0].keep
+      && /## Exceptions to the rule/.test(hueladder('export', 'kept.json', '--format', 'guide'))
+      ? ok('exception : coût mesuré dans les deux modes, trois sorties, « coût accepté » posé au cran et dit dans le guide') : ko('exception', JSON.stringify(xc.options));
     const cmp = JSON.parse(hueladder('compare', 'acme.json', '--json'));
     cmp[0].method === 'fusilier' ? ok('compare : Fusilier d\'abord (le défaut), ' + cmp.filter(r => r.holds).length + ' méthode(s) tiennent le contrat') : ko('compare', cmp[0].method);
     const df = JSON.parse(hueladder('compare', 'acme.json', '--methods', 'leonardo,leonardoAdapted,apca,oklch', '--json'));

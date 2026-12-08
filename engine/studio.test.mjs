@@ -200,6 +200,14 @@ try {
   let m = await main();
   ok(/« Success 500 » a le contraste d'un 300/.test(m), 'diagnostic : « Success 500 » est un 300');
   ok(/2,87:1/.test(m), 'diagnostic : contraste du texte blanc chiffré');
+  // garder un cran mal nommé à son nom : le coût mesuré et trois sorties chiffrées ; « coût accepté » pose la couleur au cran
+  ok(/Clair, sur #ffffff : #[0-9a-f]{6} tient [\d,]+:1, le contraste d'un \d+/.test(m) && /\(a\)(,| et) \(b\)/.test(m) && /la livrer hors de l'échelle : static\./.test(m), 'diagnostic : ce que coûte de garder un cran mal nommé, et ses trois sorties chiffrées');
+  const keepLabel = await js('const b = [...document.querySelectorAll("[data-act]")].find(x => / coût accepté$/.test(x.textContent)); if (!b) return null; b.click(); return b.textContent;');
+  const keptA = (await st()).accepted.find(a => a.keep);
+  ok(keepLabel && keptA && /gardé à #/.test(keptA.note) && keptA.keep.measured.length === 2
+    && (await js(`return (specOf().ramps.find(r => r.name === ${JSON.stringify(keptA?.keep.ramp)}).tuned || {})[${JSON.stringify(keptA?.keep.step)}]`)) === keptA.keep.hex,
+  '« coût accepté » : la couleur posée au cran, le coût mesuré gardé avec l\'exception', JSON.stringify(keptA));
+  await js('state.accepted = state.accepted.filter(a => !a.keep); save(); render();');   // le reste du parcours repart de l'état d'avant
   ok(await js('return !!document.getElementById("addsystem")'), 'diagnostic : le manque de couleurs système propose de les ajouter');
   // les actions des constats sont de vrais boutons
   const actBtn = label => js(`const b = [...document.querySelectorAll('[data-act]')].find(x => x.textContent.startsWith(${JSON.stringify(label)})); if (!b) throw new Error('bouton absent : ' + ${JSON.stringify(label)}); b.click();`);

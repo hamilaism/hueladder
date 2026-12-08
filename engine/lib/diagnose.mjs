@@ -5,8 +5,11 @@
 // Chaque phrase est écrite à partir des chiffres du moteur, jamais à la main : une phrase qui
 // contredit ses propres chiffres ruine tout le reste.
 
-import { contrast, relativeLuminance, fmtRatio, hexToOklch } from './color.mjs';
+import { contrast, contrastY, relativeLuminance, fmtRatio, hexToOklch } from './color.mjs';
 import { deltaE2000Hex } from './deltae.mjs';
+import { luminanceForContrastVsBlack, profileOnLadder, BELL_CHROMA } from './tune.mjs';
+import { deriveDark } from './dark.mjs';
+import { ruleWords } from './naming.mjs';
 import { seedFor, hueName } from './import.mjs';
 import { roleOf, moveSystemAway, systemOptions } from './suggest.mjs';
 
@@ -14,6 +17,129 @@ const scale = (data, ramp) => {
   const r = data.ramps.find(x => x.name === ramp), m = data.meta.coreMethod;
   return Object.fromEntries(data.meta.steps.map((s, i) => [s, r && r.colors[m] ? r.colors[m][i] : null]));
 };
+const f2 = x => Math.floor(x * 100) / 100;   // comme fmtRatio : un contraste ne s'arrondit jamais vers son seuil
+const r1 = x => Math.round(x * 10) / 10;
+
+// ---------------------------------------------------------------- garder une couleur hors de la règle
+
+/** Le sombre d'une rampe claire, par le code du moteur (lib/dark.mjs), sans rebâtir le système : comme `darkScales` (compare.mjs). */
+function darkOf(data, R, light, i) {
+  const D = data.meta.dark, core = data.meta.coreMethod, n = data.rules;
+  // le miroir WCAG dérive chaque cran de son seul cran clair : seul le cran qui change se recalcule
+  const one = D.method === 'mirror-wcag' && !D.top;
+  // ponytail: un profil d'éclat sur mesure (tableau) est relu arrondi au millième depuis data.meta ; la cloche est recalculée exactement
+  const vividness = typeof R.darkChroma === 'number' ? R.darkChroma
+    : D.profile === 'bell' ? profileOnLadder(data.ladders.shade, data.meta.coreSteps.length, BELL_CHROMA) : D.chromaProfile;
+  const d = deriveDark(one ? light.map((h, k) => (k === i ? h : null)) : light, { method: D.method, background: D.background, top: D.top, vividness, gamutCeiling: D.gamutCeiling,
+    desaturate: D.desaturate, scope: D.desaturateScope, rule: { ranks: data.meta.rankOf, ui: n.rankForUI, aa: n.rankForAA, aaa: n.rankForAAA } });
+  return light.map((h, k) => (!h ? null : one && k !== i ? R.darkColors[core][k] : data.ladders.shade[k] >= 199.99 ? D.background : data.ladders.shade[k] <= 0.01 ? '#ffffff'
+    : R.darkDetail?.[core]?.[k]?.pinned ? R.darkColors[core][k] : d[k] ? d[k].hex : null));
+}
+
+/**
+ * Ce que coûte de garder `hex` au cran `step` de `ramp`, mesuré dans chaque mode sur le système que
+ * la méthode core livre (le sombre dérivé par le moteur) : son contraste sur le fond, le cran que ce
+ * contraste lui donne et ce que ce cran tient d'ordinaire, les paires que la règle du nom promet dans
+ * sa rampe et qu'il casse, les seuils où il ne répond plus comme les autres nuanciers au même cran
+ * (et le cran voisin qui les tient), l'écart de rangs à partir duquel il passe chaque seuil, de
+ * chaque côté. `kept` : la valeur est déjà celle qui part.
+ */
+export function keepCost(data, { ramp, step, hex }) {
+  const core = data.meta.coreMethod, steps = data.meta.steps, rk = data.meta.rankOf, i = steps.indexOf(step);
+  const R = data.ramps.find(r => r.name === ramp && !r.derived);
+  if (!R || i < 0 || rk[i] === null || !R.colors[core]) return null;
+  const grid = steps.map((_, k) => k).filter(k => rk[k] !== null);
+  const promise = [[data.rules.rankForUI, 3], [data.rules.rankForAA, 4.5], [data.rules.rankForAAA, 7]].filter(([n]) => n);
+  const others = data.ramps.filter(r => !r.derived && r !== R);
+  const light = R.colors[core].slice(), kept = light[i] === hex;
+  light[i] = hex;
+  const D = data.meta.dark;
+  const modes = [{ mode: 'light', key: 'colors', bg: data.meta.lightBackground, scale: light, Y: data.ladders.shade.map(s => luminanceForContrastVsBlack(21 ** (s / 200))) }];
+  if (D) modes.push({ mode: 'dark', key: 'darkColors', bg: D.background, scale: kept ? R.darkColors[core] : darkOf(data, R, light, i), Y: data.darkLadder });
+  return { ramp, step, hex, kept, ends: [steps[grid[0]], steps[grid[grid.length - 1]]], modes: modes.map(({ mode, key, bg, scale: S, Y }) => {
+    const v = S[i], c = contrast(v, bg), bgY = relativeLuminance(bg), held = k => contrastY(Y[k], bgY);
+    const natural = grid.reduce((a, k) => (Math.abs(Math.log(held(k) / c)) < Math.abs(Math.log(held(a) / c)) ? k : a));
+    const pairs = [], side = { low: [], high: [] };
+    for (const k of grid) {
+      if (k === i || !S[k]) continue;
+      const gap = Math.abs(rk[k] - rk[i]), ck = contrast(v, S[k]);
+      side[rk[k] < rk[i] ? 'low' : 'high'].push({ gap, c: ck });
+      const failed = promise.filter(([n, t]) => gap >= n && ck < t);
+      if (failed.length) pairs.push({ step: steps[k], gap, contrast: f2(ck), threshold: failed[failed.length - 1][1] });
+    }
+    // l'écart à partir duquel un seuil tient avec tous les crans plus éloignés ; null : aucun de ce côté
+    const from = (list, t) => { let need = null; for (const p of list.slice().sort((a, b) => b.gap - a.gap)) { if (p.c >= t) need = p.gap; else break; } return need; };
+    const reach = promise.map(([n, t]) => ({ threshold: t, rule: n, low: from(side.low, t), high: from(side.high, t),
+      lowMax: Math.max(0, ...side.low.map(p => p.gap)), highMax: Math.max(0, ...side.high.map(p => p.gap)) }));
+    const at = others.map(r => ({ ramp: r.name, h: r[key]?.[core]?.[i] })).filter(x => x.h).map(x => ({ ...x, c: contrast(x.h, bg) }));
+    const crossings = (data.contract?.thresholds || [3, 4.5, 7]).map(t => {
+      const near = grid.filter(k => k !== i && S[k] && contrast(S[k], bg) >= t).sort((a, b) => Math.abs(rk[a] - rk[i]) - Math.abs(rk[b] - rk[i]))[0];
+      return { threshold: t, pass: c >= t, against: at.filter(x => (x.c >= t) !== (c >= t)).map(x => x.ramp), instead: c < t && near !== undefined ? steps[near] : null };
+    }).filter(x => x.against.length);
+    // l'ordre : d'un cran au suivant, le contraste sur le fond ne fait que monter (la monotonie du contrat)
+    const lo = grid.filter(k => k < i && S[k]).pop(), hi = grid.find(k => k > i && S[k]);
+    const order = [[lo, x => x >= c], [hi, x => x <= c]].filter(([k, bad]) => k !== undefined && bad(contrast(S[k], bg))).map(([k]) => ({ step: steps[k], contrast: f2(contrast(S[k], bg)) }));
+    return { mode, background: bg, hex: v, contrast: f2(c), natural: steps[natural], holds: f2(held(i)), pairs, crossings, order, reach };
+  }) };
+}
+
+/** Le coût mesuré, en mots, mode par mode : rien que des chiffres de `keepCost`. */
+export function keepText(cost, data, lang = 'en') {
+  const fr = lang === 'fr', T = (a, b) => (fr ? a : b), w = W[fr ? 'fr' : 'en'], RW = ruleWords(data.rules, lang);
+  const R = x => w.ratio(x), th = t => w.num(t) + ':1', tok = s => cost.ramp + '.' + s, s = cost.step;
+  return cost.modes.map(m => {
+    const out = [T(`${m.mode === 'dark' ? 'Sombre' : 'Clair'}, sur ${m.background} : ${m.hex} tient ${R(m.contrast)}, le contraste d'un ${m.natural} (un ${s} tient ${R(m.holds)}).`,
+      `${m.mode === 'dark' ? 'Dark' : 'Light'}, on ${m.background}: ${m.hex} holds ${R(m.contrast)}, the contrast of a ${m.natural} (a ${s} holds ${R(m.holds)}).`)];
+    const ps = m.pairs.map(p => `${s}/${p.step} ${R(p.contrast)} < ${th(p.threshold)}`), list = ps.slice(0, 4).join(', ') + (ps.length > 4 ? '…' : '');
+    out.push(!ps.length ? T('Aucune paire promise par son nom ne casse.', 'No pair its name promises breaks.')
+      : T(`${plural(ps.length, 'paire promise', 'paires promises')} par son nom ${ps.length > 1 ? 'passent sous leur' : 'passe sous son'} seuil : ${list}.`,
+        `${plural(ps.length, 'pair', 'pairs')} its name promises ${ps.length > 1 ? 'fall below their' : 'falls below its'} threshold: ${list}.`));
+    if (m.order.length) out.push(T(`Hors d'ordre : ${m.order.map(o => `${tok(o.step)} tient ${R(o.contrast)}`).join(', ')} sur ce fond ; la rampe ne progresse plus cran par cran.`,
+      `Out of order: ${m.order.map(o => `${tok(o.step)} holds ${R(o.contrast)}`).join(', ')} on this background; the ramp no longer progresses step by step.`));
+    const who = cs => [...new Set(cs.flatMap(c => c.against))].join(', ');
+    const fail = m.crossings.filter(c => !c.pass), pass = m.crossings.filter(c => c.pass);
+    if (fail.length) out.push(T(`Au ${s}, sur ce fond, il manque ${fail.map(c => th(c.threshold) + (c.instead ? ` (${tok(c.instead)} le tient)` : '')).join(', ')}, que ${who(fail)} tiennent.`,
+      `At ${s}, on this background, it misses ${fail.map(c => th(c.threshold) + (c.instead ? ` (${tok(c.instead)} holds it)` : '')).join(', ')}, which ${who(fail)} hold.`));
+    if (pass.length) out.push(T(`Au ${s}, il passe ${pass.map(c => th(c.threshold)).join(', ')} là où ${who(pass)} échouent : à ce cran, les nuanciers ne sont plus interchangeables.`,
+      `At ${s}, it passes ${pass.map(c => th(c.threshold)).join(', ')} where ${who(pass)} fail: at this step, ramps are no longer interchangeable.`));
+    for (const r of m.reach) for (const [need, max, end] of [[r.low, r.lowMax, cost.ends[0]], [r.high, r.highMax, cost.ends[1]]]) {
+      if (max < r.rule || (need !== null && need <= r.rule)) continue;
+      out.push(need === null ? T(`Vers ${end}, aucun cran n'atteint ${th(r.threshold)} avec lui (le nom le promet à ${RW.gap(r.rule)}).`, `Towards ${end}, no step reaches ${th(r.threshold)} with it (the name promises it at ${RW.gap(r.rule)}).`)
+        : T(`Vers ${end}, ${th(r.threshold)} demande ${RW.gap(need)} (le nom en promet ${RW.gap(r.rule)}).`, `Towards ${end}, ${th(r.threshold)} needs ${RW.gap(need)} (the name promises ${RW.gap(r.rule)}).`));
+    }
+    return out.join(' ');
+  }).join(' ');
+}
+
+/** Un cran mal nommé : le constat, ce que coûterait de le garder à son nom, et les façons d'en sortir. */
+export function misnamed(data, ramps, a) {
+  const steps = data.meta.steps, D = data.meta.dark, bg = data.meta.lightBackground;
+  const gap = steps.indexOf(a.naturalStep) - steps.indexOf(a.role);
+  const sc = scale(data, a.ramp), replacement = sc[a.role];
+  const r = ramps.find(x => x.name === a.ramp);
+  const actions = [];
+  if (r && !r.anchors[a.naturalStep]) actions.push({ type: 'rename', to: a.naturalStep });
+  else if (r) actions.push({ type: 'renameFamily' });
+  if (r && replacement) actions.push({ type: 'replace', hex: replacement });
+  const cost = r && replacement ? keepCost(data, { ramp: a.ramp, step: a.role, hex: a.hex }) : null;
+  let ways = null;
+  if (cost) {
+    // (a) la couleur exacte, en littéral hors de l'échelle ; (b) nommée par son contraste ; (c) gardée à son nom
+    let name = a.ramp + '-brand', k = 2;
+    while ((data.staticTokens || {})[name]) name = a.ramp + '-brand-' + k++;
+    const nat = sc[a.naturalStep];
+    ways = {
+      static: { name, light: f2(contrast(a.hex, bg)), dark: D ? f2(contrast(a.hex, D.background)) : null, stepHex: replacement, stepContrast: f2(contrast(replacement, bg)), deltaE: r1(deltaE2000Hex(a.hex, replacement)) },
+      rename: { to: a.naturalStep, hex: nat, deltaE: nat ? r1(deltaE2000Hex(a.hex, nat)) : null },
+      keep: Object.fromEntries(cost.modes.map(m => [m.mode, { pairs: m.pairs.length, crossings: m.crossings.length, order: m.order.length }])),
+    };
+    actions.push({ type: 'static', name }, { type: 'keep', step: a.role, hex: a.hex });
+  }
+  actions.push({ type: 'accept' });
+  return { type: 'misnamed', key: a.ramp + '|' + a.role, sev: Math.abs(gap) >= 2 ? 'bad' : 'warn', weight: Math.abs(gap) * 10,
+    ramp: a.ramp, role: a.role, hex: a.hex, natural: a.naturalStep, gap, white: contrast(a.hex, '#ffffff'), replacement,
+    swatches: [a.hex, replacement].filter(Boolean), actions, cost, ways };
+}
 
 /**
  * Les constats, du plus grave au moins grave. `ramps` : les nuanciers de la spec (pour savoir
@@ -26,20 +152,8 @@ export function diagnose(data, ramps, { accepted = [] } = {}) {
   const R = name => ramps.find(r => r.name === name);
 
   for (const a of data.anchorMap) {
-    if (!steps.includes(a.role) || !a.naturalStep || a.role === a.naturalStep) continue;
-    const key = a.ramp + '|' + a.role;
-    if (skip(key)) continue;
-    const gap = steps.indexOf(a.naturalStep) - steps.indexOf(a.role);
-    const replacement = scale(data, a.ramp)[a.role];
-    const r = R(a.ramp);
-    const actions = [];
-    if (r && !r.anchors[a.naturalStep]) actions.push({ type: 'rename', to: a.naturalStep });
-    else if (r) actions.push({ type: 'renameFamily' });
-    if (r && replacement) actions.push({ type: 'replace', hex: replacement });
-    actions.push({ type: 'accept' });
-    out.push({ type: 'misnamed', key, sev: Math.abs(gap) >= 2 ? 'bad' : 'warn', weight: Math.abs(gap) * 10,
-      ramp: a.ramp, role: a.role, hex: a.hex, natural: a.naturalStep, gap, white: contrast(a.hex, '#ffffff'), replacement,
-      swatches: [a.hex, replacement].filter(Boolean), actions });
+    if (!steps.includes(a.role) || !a.naturalStep || a.role === a.naturalStep || skip(a.ramp + '|' + a.role)) continue;
+    out.push(misnamed(data, ramps, a));
   }
 
   // une couleur sans équivalent dans sa rampe générée n'appartient pas à la famille
@@ -154,6 +268,11 @@ export function applyAction(ramps, f, action, data) {
     case 'systemOption': { const s = clone.find(x => x.name === action.ramp); s.anchors = { default: action.hex }; delete s.seed; return { ramps: clone }; }
     case 'regen': return { ramps: clone, method: 'fusilier' };
     case 'accept': return { ramps: clone, accept: { key: f.key } };
+    // les deux sorties qui gardent la couleur exacte : l'appelant l'écrit là où vivent les littéraux
+    // (`staticTokens`) ou les valeurs réglées (`ramps[].tuned`, coreMethod `tuned`) ; le coût mesuré part avec l'acceptation
+    case 'static': return { ramps: clone, static: { name: action.name, hex: f.hex }, accept: { key: f.key } };
+    case 'keep': return { ramps: clone, accept: { key: f.key },
+      keep: { ramp: f.ramp, step: action.step, hex: action.hex, measured: f.cost.modes.map(m => ({ mode: m.mode, contrast: m.contrast, natural: m.natural, pairs: m.pairs.length, crossings: m.crossings.length, order: m.order.length })) } };
     default: throw new Error(`action inconnue : ${action.type}`);
   }
 }
@@ -161,6 +280,7 @@ export function applyAction(ramps, f, action, data) {
 // ---------------------------------------------------------------- en mots
 
 const plural = (n, one, many) => n + ' ' + (n > 1 ? many : one);
+const broke = k => Object.values(k).some(x => x.pairs || x.crossings || x.order);
 const W = {
   fr: {
     num: (x, d = 1) => (Math.round(x * 10 ** d) / 10 ** d).toLocaleString('fr-FR'),
@@ -186,7 +306,22 @@ const W = {
       toNeutral: (a, L) => 'la déplacer dans « ' + L(a.neutral) + ' »', dropRole: a => 'retirer « ' + a.role + ' »', dropRamp: (a, L) => 'retirer « ' + L(a.ramp) + ' »',
       moveAway: (a, L) => 'écarter la teinte de « ' + L(a.ramp) + ' »',
       systemOption: (a, L) => ({ darken: 'assombrir', shift: 'tirer la teinte', proven: 'valeur éprouvée' })[a.key] + ' : ' + a.hex + (a.nearest ? ' (ΔE ' + String(a.nearest.dE).replace('.', ',') + ' de « ' + L(a.nearest.name) + ' »' : ' (') + ', blanc dessus ' + String(a.white).replace('.', ',') + ':1)', regen: () => 'régénérer : le seuil tombe au même cran partout', accept: (a, L, f) => (f.type === 'pair' ? 'garder les deux' : f.type === 'hue' ? 'garder, c\'est voulu' : 'garder et documenter l\'exception'),
+      static: a => 'la livrer hors de l\'échelle : static.' + a.name, keep: a => 'la garder au ' + a.step + ', coût accepté',
     },
+    ways: (f, w, D) => {
+      const s = f.ways.static, n = f.ways.rename, k = f.ways.keep, t = x => f.ramp + '.' + x;
+      return {
+        static: `Hors de l'échelle : ${f.hex} part en littéral static.${s.name}, le même dans les deux modes (${w.ratio(s.light)} sur ${f.bg}${D ? `, ${w.ratio(s.dark)} sur ${D.background}` : ''}), pour les aplats de marque ; ${t(f.role)} reste ${s.stepHex} (${w.ratio(s.stepContrast)}, ΔE ${w.num(s.deltaE)} du littéral). La règle n'est pas touchée.`,
+        rename: (f.actions.some(a => a.type === 'renameFamily') ? 'Nommée par son contraste, la famille renommée cran par cran : ' : 'Nommée par son contraste : ')
+          + `${f.hex} devient ${t(n.to)}${n.hex ? ` (livré ${n.hex}, ΔE ${w.num(n.deltaE)})` : ''} ; ${t(f.role)} devient ${s.stepHex} (${w.ratio(s.stepContrast)} sur ${f.bg}). La règle n'est pas touchée ; ce qui change, c'est le nom que le marketing connaît.`,
+        keep: broke(k) ? `Gardée au ${f.role} : ${t(f.role)} = ${f.hex} ; ${Object.entries(k).map(([m, x]) => `${m === 'dark' ? 'en sombre' : 'en clair'}, ${plural(x.pairs, 'paire', 'paires')} sous le seuil promis par leurs noms, ${plural(x.crossings, 'seuil', 'seuils')} au ${f.role} autrement que les autres nuanciers${x.order ? `, ${plural(x.order, 'voisin', 'voisins')} hors d'ordre` : ''}`).join(' ; ')}. Le guide et les tokens la donnent comme exception, chiffres compris.`
+          : `Gardée au ${f.role} : ${t(f.role)} = ${f.hex} ; aucune paire, aucun seuil au ${f.role} ne casse.`,
+        verdict: broke(k) ? '(a) et (b) gardent la règle intacte ; (c) non.' : '(a), (b) et (c) gardent la règle intacte.',
+        staticNote: `Aplats de marque, pas un cran : ${t(f.role)} vaut ${s.stepHex}.`,
+      };
+    },
+    noteStatic: (f, L) => `Exception documentée : « ${L(f.ramp)} ${f.role} » (${f.hex}) part en littéral static.${f.ways.static.name}, hors de l'échelle ; ${f.ramp}.${f.role} reste ${f.ways.static.stepHex}, sur la règle.`,
+    noteKeep: (f, L, w) => `Exception documentée : ${f.ramp}.${f.role} gardé à ${f.hex}, le contraste d'un ${f.natural} — ${f.cost.modes.map(m => `${m.mode === 'dark' ? 'sombre' : 'clair'} : ${plural(m.pairs.length, 'paire', 'paires')} sous leur seuil${m.pairs.length ? ' (' + m.pairs.slice(0, 3).map(p => `${f.role}/${p.step} ${w.ratio(p.contrast)}`).join(', ') + ')' : ''}, ${plural(m.crossings.length, 'seuil', 'seuils')} au ${f.role} autrement que les autres nuanciers${m.order.length ? `, hors d'ordre avec ${m.order.map(o => o.step).join(', ')}` : ''}`).join(' ; ')}.`,
     note: (f, L) => (f.type === 'misnamed' ? `Exception documentée : « ${L(f.ramp)} ${f.role} » garde ${f.hex}, qui a le contraste d'un ${f.natural}.`
       : f.type === 'far' ? `Exception documentée : « ${L(f.ramp)} ${f.role} » (${f.hex}) reste hors de sa rampe générée.`
       : f.type === 'hue' ? `Exception documentée : la teinte de « ${L(f.ramp)} » tourne volontairement.`
@@ -216,7 +351,22 @@ const W = {
       toNeutral: (a, L) => 'move it to “' + L(a.neutral) + '”', dropRole: a => 'remove “' + a.role + '”', dropRamp: (a, L) => 'remove “' + L(a.ramp) + '”',
       moveAway: (a, L) => 'move “' + L(a.ramp) + '” away in hue',
       systemOption: (a, L) => ({ darken: 'darken', shift: 'pull the hue', proven: 'proven value' })[a.key] + ': ' + a.hex + (a.nearest ? ' (ΔE ' + a.nearest.dE + ' from “' + L(a.nearest.name) + '”' : ' (') + ', white on it ' + a.white + ':1)', regen: () => 'regenerate: the threshold falls on the same step everywhere', accept: (a, L, f) => (f.type === 'pair' ? 'keep both' : f.type === 'hue' ? 'keep it, it is intended' : 'keep and document the exception'),
+      static: a => 'ship it outside the scale: static.' + a.name, keep: a => 'keep it at ' + a.step + ', cost accepted',
     },
+    ways: (f, w, D) => {
+      const s = f.ways.static, n = f.ways.rename, k = f.ways.keep, t = x => f.ramp + '.' + x;
+      return {
+        static: `Outside the scale: ${f.hex} ships as the literal static.${s.name}, the same in both modes (${w.ratio(s.light)} on ${f.bg}${D ? `, ${w.ratio(s.dark)} on ${D.background}` : ''}), for brand surfaces; ${t(f.role)} stays ${s.stepHex} (${w.ratio(s.stepContrast)}, ΔE ${w.num(s.deltaE)} from the literal). The rule is untouched.`,
+        rename: (f.actions.some(a => a.type === 'renameFamily') ? 'Named by its contrast, the family renamed step by step: ' : 'Named by its contrast: ')
+          + `${f.hex} becomes ${t(n.to)}${n.hex ? ` (delivered as ${n.hex}, ΔE ${w.num(n.deltaE)})` : ''}; ${t(f.role)} becomes ${s.stepHex} (${w.ratio(s.stepContrast)} on ${f.bg}). The rule is untouched; what changes is the name marketing knows.`,
+        keep: broke(k) ? `Kept at ${f.role}: ${t(f.role)} = ${f.hex}; ${Object.entries(k).map(([m, x]) => `in ${m}, ${plural(x.pairs, 'pair', 'pairs')} below the threshold their names promise, ${plural(x.crossings, 'threshold', 'thresholds')} at ${f.role} unlike the other ramps${x.order ? `, ${plural(x.order, 'neighbour', 'neighbours')} out of order` : ''}`).join('; ')}. The guide and the tokens list it as an exception, with these numbers.`
+          : `Kept at ${f.role}: ${t(f.role)} = ${f.hex}; no pair and no threshold at ${f.role} breaks.`,
+        verdict: broke(k) ? '(a) and (b) keep the rule intact; (c) does not.' : '(a), (b) and (c) all keep the rule intact.',
+        staticNote: `Brand surfaces, not a step: ${t(f.role)} is ${s.stepHex}.`,
+      };
+    },
+    noteStatic: (f, L) => `Documented exception: “${L(f.ramp)} ${f.role}” (${f.hex}) ships as the literal static.${f.ways.static.name}, outside the scale; ${f.ramp}.${f.role} stays ${f.ways.static.stepHex}, on the rule.`,
+    noteKeep: (f, L, w) => `Documented exception: ${f.ramp}.${f.role} kept at ${f.hex}, the contrast of a ${f.natural} — ${f.cost.modes.map(m => `${m.mode}: ${plural(m.pairs.length, 'pair', 'pairs')} below their threshold${m.pairs.length ? ' (' + m.pairs.slice(0, 3).map(p => `${f.role}/${p.step} ${w.ratio(p.contrast)}`).join(', ') + ')' : ''}, ${plural(m.crossings.length, 'threshold', 'thresholds')} at ${f.role} unlike the other ramps${m.order.length ? `, out of order with ${m.order.map(o => o.step).join(', ')}` : ''}`).join('; ')}.`,
     note: (f, L) => (f.type === 'misnamed' ? `Documented exception: “${L(f.ramp)} ${f.role}” keeps ${f.hex}, which has the contrast of a ${f.natural}.`
       : f.type === 'far' ? `Documented exception: “${L(f.ramp)} ${f.role}” (${f.hex}) stays outside its generated ramp.`
       : f.type === 'hue' ? `Documented exception: the hue of “${L(f.ramp)}” turns on purpose.`
@@ -229,13 +379,23 @@ export function describe(f, data, lang = 'en') {
   const w = W[lang] || W.fr;
   const L = n => (data.ramps.find(r => r.name === n) || {}).label || n;
   const [kind, title, text] = w[f.type];
-  return {
+  const out = {
     kind: typeof kind === 'function' ? kind(f) : kind,
     title: title(L(f.ramp), f, w, L),
     text: text(L(f.ramp), f, w, L),
     actions: f.actions.map(a => w.actions[a.type](a, L, f)),
     note: w.note(f, L),
   };
+  // un cran mal nommé : ce que coûterait de le garder, et les trois façons d'en sortir, chiffrées
+  if (f.type === 'misnamed' && f.cost) {
+    const ws = w.ways({ ...f, bg: data.meta.lightBackground }, w, data.meta.dark), at = type => f.actions.findIndex(a => a.type === type);
+    out.costText = keepText(f.cost, data, lang);
+    out.options = [{ action: at('static'), text: ws.static }, { action: f.actions.findIndex(a => /^rename/.test(a.type)), text: ws.rename }, { action: at('keep'), text: ws.keep }].filter(o => o.action >= 0);
+    out.verdict = ws.verdict;
+    out.staticNote = ws.staticNote;
+    out.noteFor = { static: w.noteStatic(f, L), keep: w.noteKeep(f, L, w) };
+  }
+  return out;
 }
 
 /**

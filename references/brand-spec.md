@@ -35,7 +35,7 @@ Un fichier JSON dans `brands/`. Point de départ : `brands/_template.json` (il b
 | `contract` | non | les budgets que `check.mjs` fait respecter |
 | `usagePatterns` | non | remplace les 14 patterns d'usage par défaut |
 | `notes` | non | un **objet** (paragraphes libres, `figmaTarget` lu par le manifeste) : affiché dans l'annexe du rapport. Un **tableau** de phrases (ce qu'écrit le studio : exceptions documentées, écarts assumés) : repris aussi dans le guide d'usage et la table de migration |
-| `accepted` | non | constats du diagnostic acceptés, `[{ key, note }]` : un constat dont la clé y figure ne revient pas (studio, `hueladder diagnose`, `hueladder fix`) |
+| `accepted` | non | constats du diagnostic acceptés, `[{ key, note }]` : un constat dont la clé y figure ne revient pas (studio, `hueladder diagnose`, `hueladder fix`). Une entrée peut porter `keep` : un cran gardé hors de la règle, sciemment (voir plus bas) |
 | `assumed` | non | contrôles du contrat acceptés à l'étape Vérifier, `[{ label, detail, note }]` |
 | `figmaIntent`, `nextSteps` | non | reportés tels quels dans le manifeste |
 
@@ -358,6 +358,45 @@ Avec un alpha, les tokens disent la couleur obtenue sur le fond du mode (composi
 non linéarisé, comme Figma et les navigateurs), son contraste, et si elle **éclaircit** le
 fond : une ombre marine sur un fond presque noir l'éclaircit, seul le noir reste soustractif.
 Un littéral par mode est marqué `perMode` ; le contrôle des littéraux l'accepte.
+
+## accepted[].keep — garder une couleur imposée à son cran, sciemment
+
+```jsonc
+"accepted": [{
+  "key": "orange|500",
+  "note": "Exception documentée : orange.500 gardé à #ff5a00, le contraste d'un 400 — …",
+  "keep": { "ramp": "orange", "step": "500", "hex": "#ff5a00",
+            "measured": [{ "mode": "light", "contrast": 3.12, "natural": "400", "pairs": 1, "crossings": 1, "order": 1 }, …] }
+}]
+```
+
+Le cas : le marketing impose « notre orange #ff5a00 EST orange-500 », mais son contraste en fait
+un 400. Le diagnostic (constat `misnamed`) et `hueladder exception <spec> <rampe> <cran> <hex>`
+mesurent ce que coûte de le garder là, dans chaque mode, sur le système que la méthode livre
+(le sombre dérivé par le code du moteur) : son contraste sur le fond, le cran que ce contraste
+lui donne, les paires que la règle du nom promet et qu'il casse dans sa rampe, les seuils
+(3 / 4,5 / 7) où il ne répond plus comme les autres nuanciers au même cran — et le cran voisin
+qui les tient —, ses voisins hors d'ordre, l'écart à partir duquel il passe chaque seuil. Puis
+trois sorties chiffrées :
+
+| Sortie | Ce qui s'écrit | Coût |
+|---|---|---|
+| (a) hors de l'échelle | `staticTokens["<rampe>-brand"] = { light: hex, note }` et l'acceptation | aucun pour la règle ; deux oranges, l'écart ΔE est dit |
+| (b) nommée par son contraste | le renommage existant (`rename`) | le nom que le marketing connaît |
+| (c) gardée au cran | `ramps[].tuned[cran] = hex`, `coreMethod: "tuned"` (`tunedBase` : la méthode d'avant), et l'acceptation avec `keep` | les paires et les seuils mesurés |
+
+Le mécanisme de (c) est celui du régleur : seul ce cran change, les autres restent ceux de la
+méthode de base, et le sombre se dérive de la couleur gardée. Le studio pose la valeur depuis
+`keep` à chaque build, par-dessus les réglages : régler à nouveau ne la perd pas.
+
+Ce que `keep` change à la livraison, **toujours mesuré sur les valeurs livrées** (si la valeur
+au cran n'est plus `hex`, l'exception n'est plus dite) : le guide d'usage ne dit plus que la
+règle vaut « pour tous les nuanciers », liste l'exception avec ses chiffres et le cran à prendre
+à la place, mesure son tableau des crans sur un nuancier sans exception ; `ai/palette.json`
+porte `exceptions` ; le token du cran le dit dans sa description et dans
+`$extensions.<id>.exception` (`aaWith` et `uiWith` suivent déjà le contraste réel) ; le README
+du paquet le signale. `hueladder check` reste rouge là où l'exception casse la règle (règle du
+nom, interchangeabilité, seuils, monotonie, précision) : c'est le coût, dit par le contrat.
 
 ## Les options de la 1.1
 
